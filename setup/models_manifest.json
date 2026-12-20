@@ -76,6 +76,33 @@
           "official_repo_url": "https://huggingface.co/MiniMaxAI",
           "license": "MiniMax Community License",
           "notes": "Optional 4-step Turbo LoRA compatible with both ComfyUI and Tela."
+        },
+        {
+          "role": "image_asset_dit_fast_optional",
+          "optional": true,
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "z_image_turbo_bf16.safetensors",
+          "official_repo_url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+          "license": "Apache-2.0 (refer to upstream repo LICENSE)",
+          "notes": "Optional fast asset-drafting track for 01b_asset_gen_zimage_fast.json (~18.7s/img on 3090 Ti, pair with qwen_3_4b + ae.safetensors)."
+        },
+        {
+          "role": "image_asset_fast_text_encoder_optional",
+          "optional": true,
+          "target_rel_dir": "models/text_encoders",
+          "recommended_filename": "qwen_3_4b.safetensors",
+          "official_repo_url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+          "license": "Apache-2.0",
+          "notes": "Optional text encoder (lumina2 type) for 01b_asset_gen_zimage_fast.json."
+        },
+        {
+          "role": "image_asset_fast_vae_optional",
+          "optional": true,
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "ae.safetensors",
+          "official_repo_url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+          "license": "Apache-2.0",
+          "notes": "Optional VAE for 01b_asset_gen_zimage_fast.json."
         }
       ]
     },
@@ -136,6 +163,33 @@
           "official_repo_url": "https://github.com/MiniMax-AI/MiniMax-H3",
           "license": "Apache-2.0",
           "notes": "Recommended default acceleration for 16GB tier."
+        },
+        {
+          "role": "image_asset_dit_fast_optional",
+          "optional": true,
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "z_image_turbo_bf16.safetensors",
+          "official_repo_url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+          "license": "Apache-2.0 (refer to upstream repo LICENSE)",
+          "notes": "Optional fast asset-drafting track for 01b_asset_gen_zimage_fast.json (pair with qwen_3_4b + ae.safetensors)."
+        },
+        {
+          "role": "image_asset_fast_text_encoder_optional",
+          "optional": true,
+          "target_rel_dir": "models/text_encoders",
+          "recommended_filename": "qwen_3_4b.safetensors",
+          "official_repo_url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+          "license": "Apache-2.0",
+          "notes": "Optional text encoder (lumina2 type) for 01b_asset_gen_zimage_fast.json."
+        },
+        {
+          "role": "image_asset_fast_vae_optional",
+          "optional": true,
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "ae.safetensors",
+          "official_repo_url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+          "license": "Apache-2.0",
+          "notes": "Optional VAE for 01b_asset_gen_zimage_fast.json."
         }
       ]
     },

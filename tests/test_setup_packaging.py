@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 EXPECTED_WORKFLOWS = (
     "01_asset_gen.json",
+    "01b_asset_gen_zimage_fast.json",
     "02_h3_fl2va.json",
     "03_h3_ref2va.json",
     "04_rough_cut.json",

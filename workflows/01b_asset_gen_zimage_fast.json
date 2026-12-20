@@ -1,0 +1,351 @@
+{
+  "id": "b1f4c820-9a3e-4d11-8c2f-5e7a10b4d201",
+  "revision": 0,
+  "last_node_id": 14,
+  "last_link_id": 15,
+  "nodes": [
+    {
+      "id": 14,
+      "type": "Note",
+      "pos": [-560, 0],
+      "size": [420, 500],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": { "Node name for S&R": "Note" },
+      "inputs": [],
+      "outputs": [],
+      "title": "Note: 01b_asset_gen_zimage_fast 使用说明",
+      "widgets_values": [
+        "【01b_asset_gen_zimage_fast · Z-Image-Turbo 极速资产抽卡（直落项目盘）】\n\n■ 双轨定位（T3.1 3090 Ti 实测）：\n  - 本工作流（01b）：约 18.7s/张，RAM 峰值约 24.5 GiB，适合高频多版资产快速抽卡与构图探索。\n  - 01_asset_gen.json（MiniMax-H3-Image）：2048px 高精度标准默认轨，适合最终定妆与高细节出图。\n\n■ 健康参数（实测验证）：\n  - 模型：z_image_turbo_bf16.safetensors + qwen_3_4b.safetensors (lumina2) + ae.safetensors\n  - 采样：ModelSamplingAuraFlow (shift=3) + KSampler 8 步 / res_multistep / simple / CFG 1.0\n  - 批量抽卡：支持直接将 RepeatLatentBatch 设为 2~4 或提高右下角队列数，自动按 _0001~_0004 递增保存至项目目录。\n\n■ 落盘与定版：\n  - 与 01_asset_gen.json 共用 DirectorManifestBrowser -> DirectorAssetPicker -> DirectorAssetSaver 链路。\n  - 候选图保存至 <project_root>/01_assets/_candidates/<asset_id>/；勾选 also_save_as_approved=True 同步写入定版路径。"
+      ],
+      "color": "#222",
+      "bgcolor": "#000"
+    },
+    {
+      "id": 1,
+      "type": "DirectorManifestBrowser",
+      "pos": [-60, 0],
+      "size": [300, 260],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": { "Node name for S&R": "DirectorManifestBrowser" },
+      "inputs": [
+        { "name": "project_root", "type": "STRING", "widget": { "name": "project_root" }, "link": null },
+        { "name": "manifest_rel_path", "type": "STRING", "widget": { "name": "manifest_rel_path" }, "link": null },
+        { "name": "check_disk_files", "type": "BOOLEAN", "shape": 7, "widget": { "name": "check_disk_files" }, "link": null },
+        { "name": "auto_create_dirs", "type": "BOOLEAN", "shape": 7, "widget": { "name": "auto_create_dirs" }, "link": null }
+      ],
+      "outputs": [
+        { "name": "manifest_json", "type": "STRING", "slot_index": 0, "links": [1] },
+        { "name": "project_id", "type": "STRING", "slot_index": 1, "links": null },
+        { "name": "genre_preset", "type": "STRING", "slot_index": 2, "links": null },
+        { "name": "hardware_tier", "type": "STRING", "slot_index": 3, "links": null },
+        { "name": "summary_text", "type": "STRING", "slot_index": 4, "links": null }
+      ],
+      "title": "★ [可修改] 1. 加载项目清单 (自动建目录)",
+      "widgets_values": ["./sample_project", "project_manifest.json", false, true],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 2,
+      "type": "DirectorAssetPicker",
+      "pos": [-60, 320],
+      "size": [315, 210],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": { "Node name for S&R": "DirectorAssetPicker" },
+      "inputs": [
+        { "name": "manifest_json", "type": "STRING", "link": 1 },
+        { "name": "project_root", "type": "STRING", "widget": { "name": "project_root" }, "link": null },
+        { "name": "asset_id", "type": "STRING", "shape": 7, "widget": { "name": "asset_id" }, "link": null },
+        { "name": "index", "type": "INT", "shape": 7, "widget": { "name": "index" }, "link": null }
+      ],
+      "outputs": [
+        { "name": "asset_id", "type": "STRING", "slot_index": 0, "links": [14] },
+        { "name": "prompt", "type": "STRING", "slot_index": 1, "links": [5] },
+        { "name": "output_rel_path", "type": "STRING", "slot_index": 2, "links": [15] },
+        { "name": "candidate_prefix", "type": "STRING", "slot_index": 3, "links": null },
+        { "name": "resolved_output_path", "type": "STRING", "slot_index": 4, "links": null },
+        { "name": "exists_on_disk", "type": "BOOLEAN", "slot_index": 5, "links": null }
+      ],
+      "title": "★ [可修改] 2. 选择视觉资产 (自动跳过 voice)",
+      "widgets_values": ["./sample_project", "", 0],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 3,
+      "type": "UNETLoader",
+      "pos": [370, 0],
+      "size": [360, 82],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": { "Node name for S&R": "UNETLoader" },
+      "inputs": [],
+      "outputs": [
+        { "name": "MODEL", "type": "MODEL", "slot_index": 0, "links": [2] }
+      ],
+      "title": "Z-Image-Turbo UNET (bf16)",
+      "widgets_values": ["z_image_turbo_bf16.safetensors", "default"]
+    },
+    {
+      "id": 11,
+      "type": "ModelSamplingAuraFlow",
+      "pos": [370, 120],
+      "size": [360, 82],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": { "Node name for S&R": "ModelSamplingAuraFlow" },
+      "inputs": [
+        { "name": "model", "type": "MODEL", "link": 2 }
+      ],
+      "outputs": [
+        { "name": "MODEL", "type": "MODEL", "slot_index": 0, "links": [3] }
+      ],
+      "title": "ModelSamplingAuraFlow (shift=3)",
+      "widgets_values": [3.0]
+    },
+    {
+      "id": 4,
+      "type": "CLIPLoader",
+      "pos": [370, 240],
+      "size": [360, 106],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": { "Node name for S&R": "CLIPLoader" },
+      "inputs": [],
+      "outputs": [
+        { "name": "CLIP", "type": "CLIP", "slot_index": 0, "links": [4] }
+      ],
+      "title": "Qwen3-4B Text Encoder (lumina2)",
+      "widgets_values": ["qwen_3_4b.safetensors", "lumina2", "default"]
+    },
+    {
+      "id": 5,
+      "type": "VAELoader",
+      "pos": [370, 390],
+      "size": [360, 62],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": { "Node name for S&R": "VAELoader" },
+      "inputs": [],
+      "outputs": [
+        { "name": "VAE", "type": "VAE", "slot_index": 0, "links": [12] }
+      ],
+      "title": "AE VAE (ae.safetensors)",
+      "widgets_values": ["ae.safetensors"]
+    },
+    {
+      "id": 6,
+      "type": "CLIPTextEncode",
+      "pos": [840, 0],
+      "size": [370, 130],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": { "Node name for S&R": "CLIPTextEncode" },
+      "inputs": [
+        { "name": "clip", "type": "CLIP", "link": 4 },
+        { "name": "text", "type": "STRING", "widget": { "name": "text" }, "link": 5 }
+      ],
+      "outputs": [
+        { "name": "CONDITIONING", "type": "CONDITIONING", "slot_index": 0, "links": [6, 7] }
+      ],
+      "title": "正向提示词编码 (CLIPTextEncode)",
+      "widgets_values": [""]
+    },
+    {
+      "id": 7,
+      "type": "ConditioningZeroOut",
+      "pos": [840, 170],
+      "size": [370, 62],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": { "Node name for S&R": "ConditioningZeroOut" },
+      "inputs": [
+        { "name": "conditioning", "type": "CONDITIONING", "link": 6 }
+      ],
+      "outputs": [
+        { "name": "CONDITIONING", "type": "CONDITIONING", "slot_index": 0, "links": [8] }
+      ],
+      "title": "负面条件置零 (CFG 1.0 必需)"
+    },
+    {
+      "id": 12,
+      "type": "EmptySD3LatentImage",
+      "pos": [840, 270],
+      "size": [370, 110],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": { "Node name for S&R": "EmptySD3LatentImage" },
+      "inputs": [],
+      "outputs": [
+        { "name": "LATENT", "type": "LATENT", "slot_index": 0, "links": [9] }
+      ],
+      "title": "★ [可修改] 画布尺寸 (1536×864 16:9)",
+      "widgets_values": [1536, 864, 1],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 13,
+      "type": "RepeatLatentBatch",
+      "pos": [840, 420],
+      "size": [370, 90],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": { "Node name for S&R": "RepeatLatentBatch" },
+      "inputs": [
+        { "name": "samples", "type": "LATENT", "link": 9 }
+      ],
+      "outputs": [
+        { "name": "LATENT", "type": "LATENT", "slot_index": 0, "links": [10] }
+      ],
+      "title": "[可调参] 批量抽卡张数 (RepeatLatentBatch)",
+      "widgets_values": [1],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 8,
+      "type": "KSampler",
+      "pos": [1320, 0],
+      "size": [360, 280],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": { "Node name for S&R": "KSampler" },
+      "inputs": [
+        { "name": "model", "type": "MODEL", "link": 3 },
+        { "name": "positive", "type": "CONDITIONING", "link": 7 },
+        { "name": "negative", "type": "CONDITIONING", "link": 8 },
+        { "name": "latent_image", "type": "LATENT", "link": 10 }
+      ],
+      "outputs": [
+        { "name": "LATENT", "type": "LATENT", "slot_index": 0, "links": [11] }
+      ],
+      "title": "[可调参] 8步极速采样 (res_multistep / CFG 1.0)",
+      "widgets_values": [42, "randomize", 8, 1.0, "res_multistep", "simple", 1.0],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 9,
+      "type": "VAEDecode",
+      "pos": [1320, 330],
+      "size": [360, 70],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": { "Node name for S&R": "VAEDecode" },
+      "inputs": [
+        { "name": "samples", "type": "LATENT", "link": 11 },
+        { "name": "vae", "type": "VAE", "link": 12 }
+      ],
+      "outputs": [
+        { "name": "IMAGE", "type": "IMAGE", "slot_index": 0, "links": [13] }
+      ],
+      "title": "VAE 解码 (VAEDecode)"
+    },
+    {
+      "id": 10,
+      "type": "DirectorAssetSaver",
+      "pos": [1790, 0],
+      "size": [340, 240],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": { "Node name for S&R": "DirectorAssetSaver" },
+      "inputs": [
+        { "name": "images", "type": "IMAGE", "link": 13 },
+        { "name": "project_root", "type": "STRING", "widget": { "name": "project_root" }, "link": null },
+        { "name": "asset_id", "type": "STRING", "widget": { "name": "asset_id" }, "link": 14 },
+        { "name": "output_rel_path", "type": "STRING", "widget": { "name": "output_rel_path" }, "link": 15 },
+        { "name": "also_save_as_approved", "type": "BOOLEAN", "shape": 7, "widget": { "name": "also_save_as_approved" }, "link": null }
+      ],
+      "outputs": [
+        { "name": "saved_paths_json", "type": "STRING", "slot_index": 0, "links": null },
+        { "name": "approved_path", "type": "STRING", "slot_index": 1, "links": null }
+      ],
+      "title": "★ [可修改] 候选图直落项目盘 & 定版开关",
+      "widgets_values": ["./sample_project", "", "", false],
+      "color": "#232",
+      "bgcolor": "#353"
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "STRING"],
+    [2, 3, 0, 11, 0, "MODEL"],
+    [3, 11, 0, 8, 0, "MODEL"],
+    [4, 4, 0, 6, 0, "CLIP"],
+    [5, 2, 1, 6, 1, "STRING"],
+    [6, 6, 0, 7, 0, "CONDITIONING"],
+    [7, 6, 0, 8, 1, "CONDITIONING"],
+    [8, 7, 0, 8, 2, "CONDITIONING"],
+    [9, 12, 0, 13, 0, "LATENT"],
+    [10, 13, 0, 8, 3, "LATENT"],
+    [11, 8, 0, 9, 0, "LATENT"],
+    [12, 5, 0, 9, 1, "VAE"],
+    [13, 9, 0, 10, 0, "IMAGE"],
+    [14, 2, 0, 10, 2, "STRING"],
+    [15, 2, 2, 10, 3, "STRING"]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "1. 清单与视觉资产入口 (User Inputs · 绿色可改)",
+      "bounding": [-90, -70, 380, 640],
+      "color": "#2f6b4f",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "2. Z-Image-Turbo 模型加载 (Models)",
+      "bounding": [340, -70, 420, 640],
+      "color": "#555555",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "3. 条件编码与批量画布 (Conditioning & Batch)",
+      "bounding": [810, -70, 430, 640],
+      "color": "#555555",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "4. 8步极速采样与解码 (Sampling & Decode)",
+      "bounding": [1290, -70, 420, 640],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "5. 候选图直落项目盘 (Asset Saver)",
+      "bounding": [1760, -70, 400, 640],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "workflow_meta": {
+      "kit": "PromptAssistant_H3_Kit",
+      "schema_version": "1.1",
+      "stage": "asset_gen_fast",
+      "engine": "z_image_turbo"
+    }
+  },
+  "version": 0.4
+}

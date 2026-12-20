@@ -27,6 +27,25 @@ EXPECTED_WORKFLOWS = [
         None,
     ),
     (
+        "01b_asset_gen_zimage_fast.json",
+        {
+            "DirectorManifestBrowser",
+            "DirectorAssetPicker",
+            "UNETLoader",
+            "ModelSamplingAuraFlow",
+            "CLIPLoader",
+            "VAELoader",
+            "CLIPTextEncode",
+            "ConditioningZeroOut",
+            "EmptySD3LatentImage",
+            "RepeatLatentBatch",
+            "KSampler",
+            "VAEDecode",
+            "DirectorAssetSaver",
+        },
+        None,
+    ),
+    (
         "02_h3_fl2va.json",
         {
             "DirectorManifestBrowser",

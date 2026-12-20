@@ -27,7 +27,7 @@
 
 安装完成后，会在 `<COMFYUI_ROOT>` 写入两处文件：
 - `custom_nodes/director_json_parser/`（7 个离线节点 + 只读前端预览扩展）
-- `user/default/workflows/Director_H3_Kit/`（4 套即拖即用工作流 JSON）
+- `user/default/workflows/Director_H3_Kit/`（5 套即拖即用工作流 JSON）
 
 ### 第 2 步：按硬件档位准备模型（强烈建议 SSD 装程序 + HDD 放模型与项目）
 查阅 [setup/models_manifest.json](setup/models_manifest.json)，按你的显卡显存档位从官方仓库下载对应权重，并放置到 ComfyUI 模型目录（建议将 `models/`、缓存与项目渲染目录放在大容量机械硬盘 HDD 上，避免耗尽系统盘 SSD）：
@@ -41,9 +41,13 @@
 ### 第 3 步：运行全链路（前端策划 → ComfyUI 生成 → 2K 超分与粗剪）
 1. 在 `Prompt_assistant` 的「🎬 导演工作台」完成创意共创、剧本、资产与分镜编排，点击「导出可读 ZIP」并解压至本地项目文件夹（如 `./my_project/`）。
 2. 重启/刷新 ComfyUI，依次运行 `Director_H3_Kit/` 中的原子工作流：
-   - **`01_asset_gen.json`**：自动建目录、跳过 `voice` 资产，按资产名递增保存候选图，勾选 `also_save_as_approved` 一键定版。
+   - **视觉资产双轨抽卡**（均共用 `DirectorManifestBrowser` → `DirectorAssetPicker` → `DirectorAssetSaver`，自动建目录、跳过 `voice` 并按资产名递增落盘）：
+     - **`01_asset_gen.json`（标准高精默认轨 · MiniMax-H3-Image INT8）**：2048px 高细节定妆，与 H3 Ref2VA 共享 `qwen3vl_32b` 编码器，零额外模型依赖。
+     - **`01b_asset_gen_zimage_fast.json`（可选极速抽卡轨 · Z-Image-Turbo BF16）**：8 步 `res_multistep / simple` + `AuraFlow shift=3`，3090 Ti 实测约 **18.7s/张**、RAM 峰值约 24.5 GiB，适合高频多版抽卡探索（需在 `setup/models_manifest.json` 选装可选 Z-Image-Turbo 扩展权重）。
    - **`03_h3_ref2va.json`**（或 **`02_h3_fl2va.json`**）：`DirectorShotPicker` 原生支持 `ALL_SEQUENTIAL` 一键按序串行跑完全部镜头，归档至 `03_previz/` 或 `04_final_shots/` 并自动触发粗剪预览。
    - **`04_rough_cut.json`**：随时按清单顺序手动重拼 `06_export/rough_cut_preview.mp4`。
+
+> **3090 Ti 实测工程提示（T3.1）**：使用 `01_asset_gen.json`（`MiniMax-H3-Image` INT8）连续批量出图时，建议采用单张队列并及时释放显存（Unload Models / Free Memory），避免在 24GB 显存下触发 Windows WDDM 共享显存换页导致后续单张耗时激增；高频快速试稿优先选用 `01b_asset_gen_zimage_fast.json`。
 3. 需要交付 2K 超分与音画淡入淡出粗剪时，运行离线后处理批脚本：
 
 ```powershell
@@ -65,8 +69,9 @@ PromptAssistant_H3_Kit/
 │   ├── manifest_core.py                        # 纯离线解析、路径安全校验与磁盘真相校验库
 │   ├── nodes.py                                # 7 个 ComfyUI 自定义节点
 │   └── web/manifest_browser_preview.js         # 只读摘要面板与下拉联动脚本
-├── workflows/                                  # 4 套原子工作流 JSON（零绝对盘符路径）
-│   ├── 01_asset_gen.json
+├── workflows/                                  # 5 套原子工作流 JSON（零绝对盘符路径）
+│   ├── 01_asset_gen.json                       # MiniMax-H3-Image 标准高精默认轨
+│   ├── 01b_asset_gen_zimage_fast.json          # Z-Image-Turbo 可选极速抽卡轨
 │   ├── 02_h3_fl2va.json
 │   ├── 03_h3_ref2va.json
 │   └── 04_rough_cut.json
