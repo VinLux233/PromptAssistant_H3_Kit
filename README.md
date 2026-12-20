@@ -5,6 +5,20 @@
 
 ---
 
+## AI 智能体一键部署（跨任意电脑通用）
+
+将本仓库克隆到任意装有 ComfyUI 的 Windows / Linux / macOS 电脑后，你可以直接把下面这段标准提示词复制给任意本地 AI 编码智能体（如 **Cursor / Claude Code / Antigravity**），由它自动完成只读体检、定档与安全部署：
+
+```text
+请帮我在这台电脑上部署当前仓库 PromptAssistant_H3_Kit：
+1. 先只读运行 `python setup/preflight_check.py --json`（如已知 ComfyUI 路径可附加 `--comfyui-root <路径>` 与 `--models-dir <路径>`），解析本机 GPU 显存、系统内存、推荐档位（flagship_24g / balanced_16g / entry_8g）、缺失模型体积、磁盘盈余与虚拟内存状态，并向我汇报体检结论。
+2. 严禁修改或重装 ComfyUI 的 torch / cuda / numpy 核心依赖，严禁把模型权重或输出目录放到小容量系统盘 SSD。
+3. 经我确认目标 ComfyUI 路径后，先运行 `setup/install_deps.bat <COMFYUI_ROOT> --dry-run`（Linux/macOS 用 `install_deps.sh`）核对无误再执行安装。
+4. 仅列出当前档位缺失的官方模型下载地址与放置目录（依据 `setup/models_manifest.json`），经我确认后再协助下载；若定档为 `entry_8g` 且页面文件不足 32–48 GB，请提醒我手动调整虚拟内存，不要擅自改系统注册表。
+```
+
+---
+
 ## 3 步快速上手
 
 ### 第 1 步：安装 ComfyUI 插件与工作流（零核心依赖改动）
