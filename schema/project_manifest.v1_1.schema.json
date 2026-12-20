@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/schema/project_manifest.v1_1.schema.json",
+  "title": "PromptAssistant H3 Project Manifest v1.1",
+  "description": "跨前端 Linter 与 ComfyUI director_json_parser 插件共享的 v1.1 项目清单契约。",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "project_id",
+    "genre_preset",
+    "hardware_tier",
+    "assets",
+    "clips"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.1"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "genre_preset": {
+      "type": "string",
+      "enum": [
+        "film",
+        "tv_series",
+        "commercial_tvc",
+        "commercial_ecom",
+        "short_drama"
+      ]
+    },
+    "hardware_tier": {
+      "type": "string",
+      "enum": [
+        "flagship_24g",
+        "balanced_16g",
+        "entry_8g"
+      ]
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "asset_id",
+          "type",
+          "tier",
+          "output_rel_path"
+        ],
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "character",
+              "scene",
+              "prop",
+              "voice"
+            ]
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "hero",
+              "transient"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "仅作前端导出时的策划快照；运行时以磁盘文件存在性为唯一真相。",
+            "enum": [
+              "pending",
+              "approved",
+              "needs_update"
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "output_rel_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+          },
+          "candidate_prefix": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "clips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "clip_id",
+          "track",
+          "width",
+          "height",
+          "frames",
+          "accel_preset",
+          "sampler",
+          "steps",
+          "prompt",
+          "previz_rel_path",
+          "final_rel_path"
+        ],
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "track": {
+            "type": "string",
+            "enum": [
+              "FL2VA",
+              "Ref2VA"
+            ]
+          },
+          "chain_from_prev": {
+            "type": "boolean",
+            "default": false
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 32,
+            "multipleOf": 32
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 32,
+            "multipleOf": 32
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 22,
+            "description": "运行时与 Linter 必须校验 (frames - 5) % 17 == 0。"
+          },
+          "accel_preset": {
+            "type": "string",
+            "enum": [
+              "none",
+              "pdd_8step",
+              "turbo_8step",
+              "turbo_4step",
+              "accel_balanced",
+              "accel_max",
+              "accel_cache_only"
+            ]
+          },
+          "sampler": {
+            "type": "string",
+            "minLength": 1
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "residual_forecast": {
+            "type": "boolean",
+            "default": false
+          },
+          "ref_asset_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "voice_ref_asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "first_frame_rel_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+          },
+          "last_frame_rel_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+          },
+          "previz_rel_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+          },
+          "final_rel_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+          },
+          "final_override": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "prompt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

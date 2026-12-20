@@ -1,0 +1,35 @@
+# Python caches & virtual environments
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# Model weights & binaries (never commit into this lightweight MIT kit)
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.gguf
+*.onnx
+
+# Media outputs & temporary renders
+*.mp4
+*.mov
+*.mkv
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.wav
+*.mp3
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.bak
+.idea/
+.vscode/

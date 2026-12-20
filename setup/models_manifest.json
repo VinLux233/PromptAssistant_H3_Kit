@@ -1,0 +1,206 @@
+{
+  "schema_version": "1.1",
+  "description": "Three-tier hardware model checklist for PromptAssistant_H3_Kit (official public repositories only; no weights are bundled in this MIT repository).",
+  "storage_recommendation": "Install ComfyUI / Tela binaries on SSD; place models/, caches, and project folders on a large HDD to avoid SSD wear and capacity exhaustion.",
+  "tiers": {
+    "flagship_24g": {
+      "label": "Flagship 24GB VRAM (e.g. RTX 3090 Ti / 4090 / 5090)",
+      "min_vram_gb": 24,
+      "recommended_ram_gb": 64,
+      "max_visual_refs": 9,
+      "recommended_resolution": "1152x640",
+      "recommended_frames": 124,
+      "forbidden_accel_presets": [],
+      "notes": "Supports INT8 pruned checkpoints resident in 24GB VRAM with PDD 8-step or Turbo 4-step acceleration.",
+      "models": [
+        {
+          "role": "video_ref2va_dit",
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License (refer to upstream repo LICENSE)",
+          "notes": "Primary Ref2VA INT8 checkpoint for multi-reference video + audio generation."
+        },
+        {
+          "role": "image_asset_dit",
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "minimax_h3_image_pruned_int8_convrot.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License (refer to upstream repo LICENSE)",
+          "notes": "H3 Image checkpoint for 01_asset_gen.json (6 steps, CFG 1.0, >=4MP). Alternatively use FLUX.1 [schnell] (Apache-2.0)."
+        },
+        {
+          "role": "video_text_encoder",
+          "target_rel_dir": "models/text_encoders",
+          "recommended_filename": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "Apache-2.0 / MiniMax Community License",
+          "notes": "Shared Qwen3VL-32B INT8 encoder for H3 Ref2VA and H3 Image."
+        },
+        {
+          "role": "video_vae",
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "minimax_h3_video_vae_fp16.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "FP16 3D Video VAE."
+        },
+        {
+          "role": "audio_vae",
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "minimax_h3_audio_vae_fp32.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "FP32 Audio VAE."
+        },
+        {
+          "role": "image_vae",
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "minimax_h3_image_vae_fp16.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "FP16 Image VAE for 01_asset_gen.json."
+        },
+        {
+          "role": "accel_pdd_8step",
+          "target_rel_dir": "models/loras",
+          "recommended_filename": "MiniMax-H3-Ref2VA-Acc-8Step.safetensors",
+          "official_repo_url": "https://github.com/MiniMax-AI/MiniMax-H3",
+          "license": "Apache-2.0 (refer to upstream PDD repo LICENSE)",
+          "notes": "PDD 8-step accelerator (requires sampler=euler, steps in {4,6,8}, residual_forecast=false)."
+        },
+        {
+          "role": "accel_turbo_4step",
+          "target_rel_dir": "models/loras",
+          "recommended_filename": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "Optional 4-step Turbo LoRA compatible with both ComfyUI and Tela."
+        }
+      ]
+    },
+    "balanced_16g": {
+      "label": "Balanced 16GB VRAM (e.g. RTX 4060 Ti 16G / 4080 / 5070 Ti)",
+      "min_vram_gb": 16,
+      "recommended_ram_gb": 48,
+      "max_visual_refs": 9,
+      "recommended_resolution": "896x512",
+      "recommended_frames": 107,
+      "forbidden_accel_presets": [],
+      "notes": "Uses quantized INT8/GGUF weights with CPU offload; prefer 896x512 or 960x544 for smooth 16GB execution.",
+      "models": [
+        {
+          "role": "video_ref2va_dit",
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License (refer to upstream repo LICENSE)",
+          "notes": "Ref2VA INT8 checkpoint with block offloading enabled on 16GB VRAM."
+        },
+        {
+          "role": "image_asset_dit_alt",
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "flux1-schnell-fp8.safetensors",
+          "official_repo_url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+          "license": "Apache-2.0",
+          "notes": "Commercial-friendly fast asset generator alternative for 16GB GPUs."
+        },
+        {
+          "role": "video_text_encoder",
+          "target_rel_dir": "models/text_encoders",
+          "recommended_filename": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "Apache-2.0 / MiniMax Community License",
+          "notes": "Offloaded to system RAM after prompt encoding."
+        },
+        {
+          "role": "video_vae",
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "minimax_h3_video_vae_fp16.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "FP16 3D Video VAE."
+        },
+        {
+          "role": "audio_vae",
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "minimax_h3_audio_vae_fp32.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "FP32 Audio VAE."
+        },
+        {
+          "role": "accel_pdd_8step",
+          "target_rel_dir": "models/loras",
+          "recommended_filename": "MiniMax-H3-Ref2VA-Acc-8Step.safetensors",
+          "official_repo_url": "https://github.com/MiniMax-AI/MiniMax-H3",
+          "license": "Apache-2.0",
+          "notes": "Recommended default acceleration for 16GB tier."
+        }
+      ]
+    },
+    "entry_8g": {
+      "label": "Entry 8GB VRAM + 32GB System RAM",
+      "min_vram_gb": 8,
+      "recommended_ram_gb": 32,
+      "virtual_memory_pagefile_gb": "32-48 GB",
+      "max_visual_refs": 3,
+      "recommended_resolution": "768x448",
+      "recommended_frames": 73,
+      "forbidden_accel_presets": [
+        "accel_cache_only"
+      ],
+      "notes": "Requires 32-48 GB Windows virtual memory (pagefile) when system RAM is 32GB. Strictly enforces <= 3 visual refs and forbids accel_cache_only to prevent OOM.",
+      "models": [
+        {
+          "role": "video_ref2va_dit_quant",
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License (refer to upstream repo LICENSE)",
+          "notes": "Use with aggressive block streaming / lowvram mode and 32-48 GB pagefile."
+        },
+        {
+          "role": "image_asset_dit_alt",
+          "target_rel_dir": "models/diffusion_models",
+          "recommended_filename": "flux1-schnell-Q4_K_S.gguf",
+          "official_repo_url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+          "license": "Apache-2.0",
+          "notes": "Lightweight commercial-friendly image generator for 8GB VRAM."
+        },
+        {
+          "role": "video_text_encoder",
+          "target_rel_dir": "models/text_encoders",
+          "recommended_filename": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "Apache-2.0 / MiniMax Community License",
+          "notes": "Runs in host mmap / CPU offload mode; release immediately after encoding."
+        },
+        {
+          "role": "video_vae",
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "minimax_h3_video_vae_fp16.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "FP16 3D Video VAE (tiled decode recommended on 8GB)."
+        },
+        {
+          "role": "audio_vae",
+          "target_rel_dir": "models/vae",
+          "recommended_filename": "minimax_h3_audio_vae_fp32.safetensors",
+          "official_repo_url": "https://huggingface.co/MiniMaxAI",
+          "license": "MiniMax Community License",
+          "notes": "FP32 Audio VAE."
+        },
+        {
+          "role": "accel_pdd_8step",
+          "target_rel_dir": "models/loras",
+          "recommended_filename": "MiniMax-H3-Ref2VA-Acc-8Step.safetensors",
+          "official_repo_url": "https://github.com/MiniMax-AI/MiniMax-H3",
+          "license": "Apache-2.0",
+          "notes": "Use pdd_8step (euler, 8 steps, residual_forecast=false); accel_cache_only is forbidden on entry_8g."
+        }
+      ]
+    }
+  }
+}

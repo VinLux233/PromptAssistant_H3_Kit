@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.1",
+  "project_id": "tea_tvc_demo",
+  "title": "茶罐 TVC 单镜最小闭环测试",
+  "genre_preset": "commercial_tvc",
+  "hardware_tier": "flagship_24g",
+  "assets": [
+    {
+      "asset_id": "prod_tea_can",
+      "name": "青瓷茶罐",
+      "type": "prop",
+      "tier": "hero",
+      "status": "pending",
+      "prompt": "Minimalist celadon tea canister on dark slate table, soft studio rim light",
+      "output_rel_path": "01_assets/prod_tea_can.png",
+      "candidate_prefix": "01_assets/_candidates/prod_tea_can"
+    },
+    {
+      "asset_id": "scene_tea_room",
+      "name": "极简茶室",
+      "type": "scene",
+      "tier": "hero",
+      "status": "approved",
+      "prompt": "Quiet modern tea room, morning sunlight through shoji screen",
+      "output_rel_path": "01_assets/scene_tea_room.png",
+      "candidate_prefix": "01_assets/_candidates/scene_tea_room"
+    },
+    {
+      "asset_id": "voice_narrator",
+      "name": "旁白音色",
+      "type": "voice",
+      "tier": "hero",
+      "status": "approved",
+      "output_rel_path": "01_assets/voice_narrator.wav"
+    }
+  ],
+  "clips": [
+    {
+      "clip_id": "SH010_C01",
+      "track": "FL2VA",
+      "chain_from_prev": false,
+      "width": 1152,
+      "height": 640,
+      "frames": 124,
+      "accel_preset": "pdd_8step",
+      "sampler": "euler",
+      "steps": 8,
+      "residual_forecast": false,
+      "ref_asset_ids": [],
+      "voice_ref_asset_id": null,
+      "first_frame_rel_path": "01_assets/prod_tea_can.png",
+      "last_frame_rel_path": null,
+      "previz_rel_path": "03_previz/SH010_C01.mp4",
+      "final_rel_path": "04_final_shots/SH010_C01.mp4",
+      "prompt": "Slow dolly-in toward the celadon tea canister, subtle steam drifting upward"
+    },
+    {
+      "clip_id": "SH020_C01",
+      "track": "Ref2VA",
+      "chain_from_prev": false,
+      "width": 1152,
+      "height": 640,
+      "frames": 124,
+      "accel_preset": "accel_balanced",
+      "sampler": "euler",
+      "steps": 20,
+      "residual_forecast": false,
+      "ref_asset_ids": ["prod_tea_can", "scene_tea_room"],
+      "voice_ref_asset_id": "voice_narrator",
+      "first_frame_rel_path": null,
+      "last_frame_rel_path": null,
+      "previz_rel_path": "03_previz/SH020_C01.mp4",
+      "final_rel_path": "04_final_shots/SH020_C01.mp4",
+      "prompt": "Tea canister placed inside the sunlit tea room, gentle camera pan"
+    }
+  ]
+}

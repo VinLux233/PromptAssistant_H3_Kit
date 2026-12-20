@@ -1,0 +1,2211 @@
+{
+  "id": "ea237dcd-2beb-41f9-b242-7a24dfeac357",
+  "revision": 0,
+  "last_node_id": 23,
+  "last_link_id": 32,
+  "nodes": [
+    {
+      "id": 22,
+      "type": "Note",
+      "pos": [
+        -560,
+        0
+      ],
+      "size": [
+        420,
+        480
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "Note"
+      },
+      "inputs": [],
+      "outputs": [],
+      "title": "Note: 02_h3_fl2va 使用说明与高亮图例",
+      "widgets_values": [
+        "【02_h3_fl2va · 单镜首尾帧 FL2VA 工作流】\n\n■ 节点高亮图例：\n  - 绿色节点 [可修改]：项目清单、镜头切换（previz/final）、首尾帧图片输入。\n  - 暗红节点 [可调参/可选]：随机种子、PDD 8步加速、可选 Accelerator（默认 Bypass 不叠加）。\n\n■ 使用前注意：\n1. 需在 diffusion_models/ 备齐 FL2VA 主干权重（如 minimax_h3_fl2va_pruned_int8_convrot.safetensors）后运行。\n2. 默认接入 MiniMaxH3PDDAccApply（MiniMax-H3-FL2VA-Acc-8Step.safetensors，euler，8 步，CFG 1.0，SigmaShift 12/3）。\n3. 可选尾帧（Last Frame）默认 Bypass，需要首尾帧过渡时按 Ctrl+B 启用。\n4. 在 DirectorShotPicker 切换 render_stage（previz / final）即可切换输出路径。"
+      ],
+      "widgets_values_named": {
+        "text": "【02_h3_fl2va · 单镜首尾帧 FL2VA 工作流】\n\n■ 节点高亮图例：\n  - 绿色节点 [可修改]：项目清单、镜头切换（previz/final）、首尾帧图片输入。\n  - 暗红节点 [可调参/可选]：随机种子、PDD 8步加速、可选 Accelerator（默认 Bypass 不叠加）。\n\n■ 使用前注意：\n1. 需在 diffusion_models/ 备齐 FL2VA 主干权重（如 minimax_h3_fl2va_pruned_int8_convrot.safetensors）后运行。\n2. 默认接入 MiniMaxH3PDDAccApply（MiniMax-H3-FL2VA-Acc-8Step.safetensors，euler，8 步，CFG 1.0，SigmaShift 12/3）。\n3. 可选尾帧（Last Frame）默认 Bypass，需要首尾帧过渡时按 Ctrl+B 启用。\n4. 在 DirectorShotPicker 切换 render_stage（previz / final）即可切换输出路径。"
+      },
+      "color": "#222",
+      "bgcolor": "#000"
+    },
+    {
+      "id": 1,
+      "type": "DirectorManifestBrowser",
+      "pos": [
+        -60,
+        0
+      ],
+      "size": [
+        380,
+        186
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "DirectorManifestBrowser"
+      },
+      "inputs": [
+        {
+          "localized_name": "project_root",
+          "name": "project_root",
+          "type": "STRING",
+          "widget": {
+            "name": "project_root"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "manifest_rel_path",
+          "name": "manifest_rel_path",
+          "type": "STRING",
+          "widget": {
+            "name": "manifest_rel_path"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "check_disk_files",
+          "name": "check_disk_files",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "check_disk_files"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "manifest_json",
+          "name": "manifest_json",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": [
+            1
+          ]
+        },
+        {
+          "localized_name": "project_id",
+          "name": "project_id",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": null
+        },
+        {
+          "localized_name": "genre_preset",
+          "name": "genre_preset",
+          "type": "STRING",
+          "slot_index": 2,
+          "links": null
+        },
+        {
+          "localized_name": "hardware_tier",
+          "name": "hardware_tier",
+          "type": "STRING",
+          "slot_index": 3,
+          "links": null
+        },
+        {
+          "localized_name": "summary_text",
+          "name": "summary_text",
+          "type": "STRING",
+          "slot_index": 4,
+          "links": null
+        }
+      ],
+      "title": "★ [可修改] 1. 加载项目清单 (Manifest Browser)",
+      "widgets_values": [
+        "./sample_project",
+        "project_manifest.json",
+        true
+      ],
+      "widgets_values_named": {
+        "project_root": "./sample_project",
+        "manifest_rel_path": "project_manifest.json",
+        "check_disk_files": true
+      },
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 2,
+      "type": "DirectorShotPicker",
+      "pos": [
+        -60,
+        215
+      ],
+      "size": [
+        380,
+        434
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "DirectorShotPicker"
+      },
+      "inputs": [
+        {
+          "localized_name": "manifest_json",
+          "name": "manifest_json",
+          "type": "STRING",
+          "link": 1
+        },
+        {
+          "localized_name": "project_root",
+          "name": "project_root",
+          "type": "STRING",
+          "widget": {
+            "name": "project_root"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "track_filter",
+          "name": "track_filter",
+          "type": "COMBO",
+          "widget": {
+            "name": "track_filter"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "render_stage",
+          "name": "render_stage",
+          "type": "COMBO",
+          "widget": {
+            "name": "render_stage"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "clip_id",
+          "name": "clip_id",
+          "shape": 7,
+          "type": "STRING",
+          "widget": {
+            "name": "clip_id"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "index",
+          "name": "index",
+          "shape": 7,
+          "type": "INT",
+          "widget": {
+            "name": "index"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "clip_id",
+          "name": "clip_id",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        },
+        {
+          "localized_name": "prompt",
+          "name": "prompt",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            8
+          ]
+        },
+        {
+          "localized_name": "width",
+          "name": "width",
+          "type": "INT",
+          "slot_index": 2,
+          "links": [
+            9,
+            22,
+            24
+          ]
+        },
+        {
+          "localized_name": "height",
+          "name": "height",
+          "type": "INT",
+          "slot_index": 3,
+          "links": [
+            10,
+            23,
+            25
+          ]
+        },
+        {
+          "localized_name": "frames",
+          "name": "frames",
+          "type": "INT",
+          "slot_index": 4,
+          "links": [
+            11
+          ]
+        },
+        {
+          "localized_name": "accel_preset",
+          "name": "accel_preset",
+          "type": "STRING",
+          "slot_index": 5,
+          "links": null
+        },
+        {
+          "localized_name": "sampler",
+          "name": "sampler",
+          "type": "STRING",
+          "slot_index": 6,
+          "links": null
+        },
+        {
+          "localized_name": "steps",
+          "name": "steps",
+          "type": "INT",
+          "slot_index": 7,
+          "links": null
+        },
+        {
+          "localized_name": "residual_forecast",
+          "name": "residual_forecast",
+          "type": "BOOLEAN",
+          "slot_index": 8,
+          "links": null
+        },
+        {
+          "localized_name": "output_rel_path",
+          "name": "output_rel_path",
+          "type": "STRING",
+          "slot_index": 9,
+          "links": [
+            32
+          ]
+        },
+        {
+          "localized_name": "resolved_output_path",
+          "name": "resolved_output_path",
+          "type": "STRING",
+          "slot_index": 10,
+          "links": null
+        },
+        {
+          "localized_name": "ref_asset_paths_json",
+          "name": "ref_asset_paths_json",
+          "type": "STRING",
+          "slot_index": 11,
+          "links": null
+        },
+        {
+          "localized_name": "voice_ref_path",
+          "name": "voice_ref_path",
+          "type": "STRING",
+          "slot_index": 12,
+          "links": null
+        },
+        {
+          "localized_name": "first_frame_path",
+          "name": "first_frame_path",
+          "type": "STRING",
+          "slot_index": 13,
+          "links": null
+        },
+        {
+          "localized_name": "last_frame_rel_path",
+          "name": "last_frame_rel_path",
+          "type": "STRING",
+          "slot_index": 14,
+          "links": null
+        },
+        {
+          "name": "total_clips",
+          "type": "INT",
+          "links": null,
+          "slot_index": 15
+        },
+        {
+          "name": "vhs_filename_prefix",
+          "type": "STRING",
+          "links": [
+            21
+          ],
+          "slot_index": 16
+        }
+      ],
+      "title": "★ [可修改] 2. 选择 FL2VA 镜头 (previz / final)",
+      "widgets_values": [
+        "./sample_project",
+        "FL2VA",
+        "previz",
+        "ALL_SEQUENTIAL",
+        "",
+        0,
+        "fixed"
+      ],
+      "widgets_values_named": {
+        "project_root": "./sample_project",
+        "track_filter": "FL2VA",
+        "render_stage": "previz",
+        "clip_id": "",
+        "index": 0
+      },
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 9,
+      "type": "LoadImage",
+      "pos": [
+        400,
+        0
+      ],
+      "size": [
+        320,
+        280
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            20
+          ]
+        },
+        {
+          "label": "遮罩",
+          "localized_name": "遮罩",
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": null
+        }
+      ],
+      "title": "★ [可修改] 首帧输入 (First Frame)",
+      "widgets_values": [
+        "example.png",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "example.png",
+        "upload": "image"
+      },
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 11,
+      "type": "LoadImage",
+      "pos": [
+        400,
+        320
+      ],
+      "size": [
+        320,
+        275
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            26
+          ]
+        },
+        {
+          "label": "遮罩",
+          "localized_name": "遮罩",
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": null
+        }
+      ],
+      "title": "★ [可修改] 尾帧输入 (Ctrl+B 启用)",
+      "widgets_values": [
+        "example.png",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "example.png",
+        "upload": "image"
+      },
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 3,
+      "type": "UNETLoader",
+      "pos": [
+        400,
+        -880
+      ],
+      "size": [
+        420,
+        150
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "inputs": [
+        {
+          "label": "UNet名称",
+          "localized_name": "UNet名称",
+          "name": "unet_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "unet_name"
+          },
+          "link": null
+        },
+        {
+          "label": "数据类型",
+          "localized_name": "数据类型",
+          "name": "weight_dtype",
+          "type": "COMBO",
+          "widget": {
+            "name": "weight_dtype"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "localized_name": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "slot_index": 0,
+          "links": [
+            2
+          ]
+        }
+      ],
+      "title": "MiniMax-H3 FL2VA UNET (需备齐权重)",
+      "widgets_values": [
+        "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      }
+    },
+    {
+      "id": 4,
+      "type": "CLIPLoader",
+      "pos": [
+        400,
+        -690
+      ],
+      "size": [
+        420,
+        175
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "inputs": [
+        {
+          "label": "CLIP名称",
+          "localized_name": "CLIP名称",
+          "name": "clip_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "clip_name"
+          },
+          "link": null
+        },
+        {
+          "label": "类型",
+          "localized_name": "类型",
+          "name": "type",
+          "type": "COMBO",
+          "widget": {
+            "name": "type"
+          },
+          "link": null
+        },
+        {
+          "label": "设备",
+          "localized_name": "设备",
+          "name": "device",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "device"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "CLIP",
+          "localized_name": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "slot_index": 0,
+          "links": [
+            6
+          ]
+        }
+      ],
+      "title": "Qwen3VL-32B H3 Encoder (int8)",
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      }
+    },
+    {
+      "id": 5,
+      "type": "VAELoader",
+      "pos": [
+        400,
+        -475
+      ],
+      "size": [
+        420,
+        105
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "inputs": [
+        {
+          "label": "vae名称",
+          "localized_name": "vae名称",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "VAE",
+          "name": "VAE",
+          "type": "VAE",
+          "slot_index": 0,
+          "links": [
+            7,
+            17
+          ]
+        }
+      ],
+      "title": "MiniMax-H3 Video VAE",
+      "widgets_values": [
+        "minimax_h3_video_vae_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+      }
+    },
+    {
+      "id": 6,
+      "type": "VAELoader",
+      "pos": [
+        400,
+        -335
+      ],
+      "size": [
+        420,
+        105
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "inputs": [
+        {
+          "label": "vae名称",
+          "localized_name": "vae名称",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "VAE",
+          "name": "VAE",
+          "type": "VAE",
+          "slot_index": 0,
+          "links": [
+            18
+          ]
+        }
+      ],
+      "title": "MiniMax-H3 Audio VAE",
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+      }
+    },
+    {
+      "id": 7,
+      "type": "MiniMaxH3SigmaShift",
+      "pos": [
+        860,
+        -880
+      ],
+      "size": [
+        380,
+        145
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3SigmaShift"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "label": "视频偏移",
+          "localized_name": "视频偏移",
+          "name": "shift_video",
+          "type": "FLOAT",
+          "widget": {
+            "name": "shift_video"
+          },
+          "link": null
+        },
+        {
+          "label": "音频偏移",
+          "localized_name": "音频偏移",
+          "name": "shift_audio",
+          "type": "FLOAT",
+          "widget": {
+            "name": "shift_audio"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "localized_name": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "slot_index": 0,
+          "links": [
+            3
+          ]
+        }
+      ],
+      "title": "SigmaShift (12 / 3)",
+      "widgets_values": [
+        12,
+        3
+      ],
+      "widgets_values_named": {
+        "shift_video": 12,
+        "shift_audio": 3
+      }
+    },
+    {
+      "id": 8,
+      "type": "MiniMaxH3PDDAccApply",
+      "pos": [
+        860,
+        -690
+      ],
+      "size": [
+        380,
+        380
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3PDDAccApply"
+      },
+      "inputs": [
+        {
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "link": 3
+        },
+        {
+          "localized_name": "pdd_file",
+          "name": "pdd_file",
+          "type": "COMBO",
+          "widget": {
+            "name": "pdd_file"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "nfe",
+          "name": "nfe",
+          "type": "COMBO",
+          "widget": {
+            "name": "nfe"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "lora_strength",
+          "name": "lora_strength",
+          "type": "FLOAT",
+          "widget": {
+            "name": "lora_strength"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "head_strength",
+          "name": "head_strength",
+          "type": "FLOAT",
+          "widget": {
+            "name": "head_strength"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "on_off_grid",
+          "name": "on_off_grid",
+          "type": "COMBO",
+          "widget": {
+            "name": "on_off_grid"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "partition",
+          "name": "partition",
+          "shape": 7,
+          "type": "STRING",
+          "widget": {
+            "name": "partition"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "enabled",
+          "name": "enabled",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enabled"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "bypass_sigmas",
+          "name": "bypass_sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": null
+        },
+        {
+          "localized_name": "partition_check",
+          "name": "partition_check",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "partition_check"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "slot_index": 0,
+          "links": [
+            4
+          ]
+        },
+        {
+          "localized_name": "sigmas",
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "slot_index": 1,
+          "links": [
+            5
+          ]
+        },
+        {
+          "localized_name": "info",
+          "name": "info",
+          "type": "STRING",
+          "slot_index": 2,
+          "links": null
+        }
+      ],
+      "title": "[可调参] PDD 8步加速 (FL2VA)",
+      "widgets_values": [
+        "MiniMax-H3-FL2VA-Acc-8Step.safetensors",
+        "8",
+        1,
+        1,
+        "error",
+        "",
+        true,
+        "error"
+      ],
+      "widgets_values_named": {
+        "pdd_file": "MiniMax-H3-FL2VA-Acc-8Step.safetensors",
+        "nfe": "8",
+        "lora_strength": 1,
+        "head_strength": 1,
+        "on_off_grid": "error",
+        "partition": "",
+        "enabled": true,
+        "partition_check": "error"
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 21,
+      "type": "MiniMaxH3Accelerator",
+      "pos": [
+        860,
+        -230
+      ],
+      "size": [
+        380,
+        110
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3Accelerator"
+      },
+      "inputs": [
+        {
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "localized_name": "Preset",
+          "name": "preset",
+          "type": "COMBO",
+          "widget": {
+            "name": "preset"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": null
+        }
+      ],
+      "title": "[可选开关] Accelerator (PDD 默认不叠加)",
+      "widgets_values": [
+        "Balanced"
+      ],
+      "widgets_values_named": {
+        "preset": "Balanced"
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 10,
+      "type": "ImageScale",
+      "pos": [
+        800,
+        0
+      ],
+      "size": [
+        260,
+        130
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "ImageScale"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "image",
+          "type": "IMAGE",
+          "link": 20
+        },
+        {
+          "label": "缩放算法",
+          "localized_name": "缩放算法",
+          "name": "upscale_method",
+          "type": "COMBO",
+          "widget": {
+            "name": "upscale_method"
+          },
+          "link": null
+        },
+        {
+          "label": "宽度",
+          "localized_name": "宽度",
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 22
+        },
+        {
+          "label": "高度",
+          "localized_name": "高度",
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": 23
+        },
+        {
+          "label": "裁剪",
+          "localized_name": "裁剪",
+          "name": "crop",
+          "type": "COMBO",
+          "widget": {
+            "name": "crop"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            12
+          ]
+        }
+      ],
+      "title": "首帧等比裁切 (32倍数)",
+      "widgets_values": [
+        "lanczos",
+        1152,
+        640,
+        "center"
+      ],
+      "widgets_values_named": {
+        "upscale_method": "lanczos",
+        "width": 1152,
+        "height": 640,
+        "crop": "center"
+      }
+    },
+    {
+      "id": 12,
+      "type": "ImageScale",
+      "pos": [
+        800,
+        170
+      ],
+      "size": [
+        260,
+        130
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "ImageScale"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "image",
+          "type": "IMAGE",
+          "link": 26
+        },
+        {
+          "label": "缩放算法",
+          "localized_name": "缩放算法",
+          "name": "upscale_method",
+          "type": "COMBO",
+          "widget": {
+            "name": "upscale_method"
+          },
+          "link": null
+        },
+        {
+          "label": "宽度",
+          "localized_name": "宽度",
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 24
+        },
+        {
+          "label": "高度",
+          "localized_name": "高度",
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": 25
+        },
+        {
+          "label": "裁剪",
+          "localized_name": "裁剪",
+          "name": "crop",
+          "type": "COMBO",
+          "widget": {
+            "name": "crop"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "title": "尾帧等比裁切 (可选)",
+      "widgets_values": [
+        "lanczos",
+        1152,
+        640,
+        "center"
+      ],
+      "widgets_values_named": {
+        "upscale_method": "lanczos",
+        "width": 1152,
+        "height": 640,
+        "crop": "center"
+      }
+    },
+    {
+      "id": 13,
+      "type": "MiniMaxH3ImageToVideo",
+      "pos": [
+        1100,
+        0
+      ],
+      "size": [
+        380,
+        320
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3ImageToVideo"
+      },
+      "inputs": [
+        {
+          "label": "CLIP",
+          "localized_name": "clip",
+          "name": "clip",
+          "type": "CLIP",
+          "link": 6
+        },
+        {
+          "label": "VAE",
+          "localized_name": "vae",
+          "name": "vae",
+          "type": "VAE",
+          "link": 7
+        },
+        {
+          "label": "提示词",
+          "localized_name": "提示词",
+          "name": "prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "prompt"
+          },
+          "link": 8
+        },
+        {
+          "label": "宽度",
+          "localized_name": "宽度",
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 9
+        },
+        {
+          "label": "高度",
+          "localized_name": "高度",
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": 10
+        },
+        {
+          "label": "长度",
+          "localized_name": "长度",
+          "name": "length",
+          "type": "INT",
+          "widget": {
+            "name": "length"
+          },
+          "link": 11
+        },
+        {
+          "label": "首帧",
+          "localized_name": "首帧",
+          "name": "first_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 12
+        },
+        {
+          "label": "末帧",
+          "localized_name": "末帧",
+          "name": "last_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "正向",
+          "localized_name": "正向",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "slot_index": 0,
+          "links": [
+            13
+          ]
+        },
+        {
+          "label": "Latent",
+          "localized_name": "Latent",
+          "name": "LATENT",
+          "type": "LATENT",
+          "slot_index": 1,
+          "links": [
+            14
+          ]
+        }
+      ],
+      "title": "MiniMax-H3 FL2VA 条件编码",
+      "widgets_values": [
+        "",
+        1152,
+        640,
+        124
+      ],
+      "widgets_values_named": {
+        "prompt": "",
+        "width": 1152,
+        "height": 640,
+        "length": 124
+      }
+    },
+    {
+      "id": 14,
+      "type": "BasicGuider",
+      "pos": [
+        1560,
+        0
+      ],
+      "size": [
+        260,
+        90
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicGuider"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "localized_name": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 4
+        },
+        {
+          "label": "条件",
+          "localized_name": "条件",
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "label": "引导",
+          "localized_name": "引导器",
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "slot_index": 0,
+          "links": [
+            15
+          ]
+        }
+      ],
+      "title": "BasicGuider (CFG 1.0)"
+    },
+    {
+      "id": 15,
+      "type": "RandomNoise",
+      "pos": [
+        1560,
+        120
+      ],
+      "size": [
+        260,
+        110
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "RandomNoise"
+      },
+      "inputs": [
+        {
+          "label": "噪波随机种",
+          "localized_name": "噪波随机种",
+          "name": "noise_seed",
+          "type": "INT",
+          "widget": {
+            "name": "noise_seed"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "噪声生成",
+          "localized_name": "噪波",
+          "name": "NOISE",
+          "type": "NOISE",
+          "slot_index": 0,
+          "links": [
+            16
+          ]
+        }
+      ],
+      "title": "[可调参] 随机种子 (RandomNoise)",
+      "widgets_values": [
+        42,
+        "randomize"
+      ],
+      "widgets_values_named": {
+        "noise_seed": 42,
+        "control_after_generate": "randomize"
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 16,
+      "type": "KSamplerSelect",
+      "pos": [
+        1560,
+        260
+      ],
+      "size": [
+        260,
+        90
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "KSamplerSelect"
+      },
+      "inputs": [
+        {
+          "label": "采样器名称",
+          "localized_name": "采样器名称",
+          "name": "sampler_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "采样器",
+          "localized_name": "采样器",
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "slot_index": 0,
+          "links": [
+            19
+          ]
+        }
+      ],
+      "title": "采样器 (PDD 强制 euler)",
+      "widgets_values": [
+        "euler"
+      ],
+      "widgets_values_named": {
+        "sampler_name": "euler"
+      }
+    },
+    {
+      "id": 17,
+      "type": "SamplerCustomAdvanced",
+      "pos": [
+        1860,
+        0
+      ],
+      "size": [
+        280,
+        180
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "SamplerCustomAdvanced"
+      },
+      "inputs": [
+        {
+          "label": "噪波",
+          "localized_name": "噪波",
+          "name": "noise",
+          "type": "NOISE",
+          "link": 16
+        },
+        {
+          "label": "引导器",
+          "localized_name": "引导器",
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 15
+        },
+        {
+          "label": "采样器",
+          "localized_name": "采样器",
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 19
+        },
+        {
+          "label": "噪声级别（Sigmas）",
+          "localized_name": "西格玛",
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 5
+        },
+        {
+          "label": "Latent 图像",
+          "localized_name": "Latent图像",
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Latent",
+          "localized_name": "Latent",
+          "name": "output",
+          "type": "LATENT",
+          "slot_index": 0,
+          "links": [
+            27,
+            28
+          ]
+        },
+        {
+          "label": "降噪 Latent",
+          "localized_name": "降噪Latent",
+          "name": "denoised_output",
+          "type": "LATENT",
+          "slot_index": 1,
+          "links": null
+        }
+      ],
+      "title": "高级采样器 (SamplerCustomAdvanced)"
+    },
+    {
+      "id": 18,
+      "type": "VAEDecode",
+      "pos": [
+        1860,
+        215
+      ],
+      "size": [
+        280,
+        100
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "inputs": [
+        {
+          "label": "采样",
+          "localized_name": "Latent",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 27
+        },
+        {
+          "label": "VAE",
+          "localized_name": "vae",
+          "name": "vae",
+          "type": "VAE",
+          "link": 17
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "localized_name": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            29
+          ]
+        }
+      ],
+      "title": "视频 VAE 解码"
+    },
+    {
+      "id": 19,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        1860,
+        350
+      ],
+      "size": [
+        280,
+        100
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecodeAudio"
+      },
+      "inputs": [
+        {
+          "label": "采样",
+          "localized_name": "Latent",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 28
+        },
+        {
+          "label": "VAE",
+          "localized_name": "vae",
+          "name": "vae",
+          "type": "VAE",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "label": "音频",
+          "localized_name": "音频",
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "slot_index": 0,
+          "links": [
+            30
+          ]
+        }
+      ],
+      "title": "音频 VAE 解码"
+    },
+    {
+      "id": 20,
+      "type": "VHS_VideoCombine",
+      "pos": [
+        2220,
+        0
+      ],
+      "size": [
+        380,
+        334
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VHS_VideoCombine"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "localized_name": "images",
+          "name": "images",
+          "type": "IMAGE",
+          "link": 29
+        },
+        {
+          "label": "帧率",
+          "localized_name": "frame_rate",
+          "name": "frame_rate",
+          "type": "FLOAT",
+          "widget": {
+            "name": "frame_rate"
+          },
+          "link": null
+        },
+        {
+          "label": "循环次数",
+          "localized_name": "loop_count",
+          "name": "loop_count",
+          "type": "INT",
+          "widget": {
+            "name": "loop_count"
+          },
+          "link": null
+        },
+        {
+          "label": "文件名前缀",
+          "localized_name": "filename_prefix",
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": 21
+        },
+        {
+          "label": "格式",
+          "localized_name": "format",
+          "name": "format",
+          "type": "COMBO",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "label": "Ping-Pong循环",
+          "localized_name": "pingpong",
+          "name": "pingpong",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "pingpong"
+          },
+          "link": null
+        },
+        {
+          "label": "保存到输出文件夹",
+          "localized_name": "save_output",
+          "name": "save_output",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_output"
+          },
+          "link": null
+        },
+        {
+          "label": "音频",
+          "localized_name": "audio",
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 30
+        },
+        {
+          "label": "批次管理",
+          "localized_name": "meta_batch",
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "localized_name": "vae",
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        },
+        {
+          "label": "像素格式",
+          "name": "pix_fmt",
+          "type": [
+            "yuv420p",
+            "yuv420p10le"
+          ],
+          "widget": {
+            "name": "pix_fmt"
+          },
+          "link": null
+        },
+        {
+          "name": "crf",
+          "type": "INT",
+          "widget": {
+            "name": "crf"
+          },
+          "link": null
+        },
+        {
+          "label": "保存元数据",
+          "name": "save_metadata",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_metadata"
+          },
+          "link": null
+        },
+        {
+          "label": "修剪音频",
+          "name": "trim_to_audio",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "trim_to_audio"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "文件名",
+          "localized_name": "Filenames",
+          "name": "Filenames",
+          "type": "VHS_FILENAMES",
+          "slot_index": 0,
+          "links": [
+            31
+          ]
+        }
+      ],
+      "title": "音画合成与 MP4 保存 (对齐 previz/final)",
+      "widgets_values": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "03_previz/SH010_C01",
+        "format": "video/h264-mp4",
+        "pix_fmt": "yuv420p",
+        "crf": 19,
+        "save_metadata": true,
+        "trim_to_audio": false,
+        "pingpong": false,
+        "save_output": true,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {}
+        }
+      },
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "loop_count": 0,
+        "filename_prefix": "03_previz/SH010_C01",
+        "format": "video/h264-mp4",
+        "pix_fmt": "yuv420p",
+        "crf": 19,
+        "save_metadata": true,
+        "trim_to_audio": false,
+        "pingpong": false,
+        "save_output": true,
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {}
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "DirectorVideoArchive",
+      "pos": [
+        2220,
+        374
+      ],
+      "size": [
+        380,
+        180
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "filenames",
+          "type": "VHS_FILENAMES",
+          "link": 31
+        },
+        {
+          "name": "project_root",
+          "type": "STRING",
+          "widget": {
+            "name": "project_root"
+          },
+          "link": null
+        },
+        {
+          "name": "output_rel_path",
+          "type": "STRING",
+          "widget": {
+            "name": "output_rel_path"
+          },
+          "link": 32
+        }
+      ],
+      "outputs": [
+        {
+          "name": "archived_video_path",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "DirectorVideoArchive"
+      },
+      "title": "★ [可修改] 成片直落项目盘 (单 .mp4 · 03_previz/04_final)",
+      "color": "#232",
+      "bgcolor": "#353",
+      "widgets_values": [
+        "./sample_project",
+        ""
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "STRING"
+    ],
+    [
+      2,
+      3,
+      0,
+      7,
+      0,
+      "MODEL"
+    ],
+    [
+      3,
+      7,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      4,
+      8,
+      0,
+      14,
+      0,
+      "MODEL"
+    ],
+    [
+      5,
+      8,
+      1,
+      17,
+      3,
+      "SIGMAS"
+    ],
+    [
+      6,
+      4,
+      0,
+      13,
+      0,
+      "CLIP"
+    ],
+    [
+      7,
+      5,
+      0,
+      13,
+      1,
+      "VAE"
+    ],
+    [
+      8,
+      2,
+      1,
+      13,
+      2,
+      "STRING"
+    ],
+    [
+      9,
+      2,
+      2,
+      13,
+      3,
+      "INT"
+    ],
+    [
+      10,
+      2,
+      3,
+      13,
+      4,
+      "INT"
+    ],
+    [
+      11,
+      2,
+      4,
+      13,
+      5,
+      "INT"
+    ],
+    [
+      12,
+      10,
+      0,
+      13,
+      6,
+      "IMAGE"
+    ],
+    [
+      13,
+      13,
+      0,
+      14,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      14,
+      13,
+      1,
+      17,
+      4,
+      "LATENT"
+    ],
+    [
+      15,
+      14,
+      0,
+      17,
+      1,
+      "GUIDER"
+    ],
+    [
+      16,
+      15,
+      0,
+      17,
+      0,
+      "NOISE"
+    ],
+    [
+      17,
+      5,
+      0,
+      18,
+      1,
+      "VAE"
+    ],
+    [
+      18,
+      6,
+      0,
+      19,
+      1,
+      "VAE"
+    ],
+    [
+      19,
+      16,
+      0,
+      17,
+      2,
+      "SAMPLER"
+    ],
+    [
+      20,
+      9,
+      0,
+      10,
+      0,
+      "IMAGE"
+    ],
+    [
+      26,
+      11,
+      0,
+      12,
+      0,
+      "IMAGE"
+    ],
+    [
+      27,
+      17,
+      0,
+      18,
+      0,
+      "LATENT"
+    ],
+    [
+      28,
+      17,
+      0,
+      19,
+      0,
+      "LATENT"
+    ],
+    [
+      29,
+      18,
+      0,
+      20,
+      0,
+      "IMAGE"
+    ],
+    [
+      22,
+      2,
+      2,
+      10,
+      2,
+      "INT"
+    ],
+    [
+      23,
+      2,
+      3,
+      10,
+      3,
+      "INT"
+    ],
+    [
+      24,
+      2,
+      2,
+      12,
+      2,
+      "INT"
+    ],
+    [
+      25,
+      2,
+      3,
+      12,
+      3,
+      "INT"
+    ],
+    [
+      30,
+      19,
+      0,
+      20,
+      7,
+      "AUDIO"
+    ],
+    [
+      21,
+      2,
+      16,
+      20,
+      3,
+      "STRING"
+    ],
+    [
+      31,
+      20,
+      0,
+      23,
+      0,
+      "VHS_FILENAMES"
+    ],
+    [
+      32,
+      2,
+      9,
+      23,
+      2,
+      "STRING"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "1. 清单与首尾帧输入 (User Inputs · 绿色可改)",
+      "bounding": [
+        -90,
+        -70,
+        840,
+        700
+      ],
+      "color": "#2f6b4f",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "2. MiniMax-H3 FL2VA 模型 + PDD 8步加速 (Models & Accel)",
+      "bounding": [
+        370,
+        -950,
+        900,
+        860
+      ],
+      "color": "#885555",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "3. 首尾帧等比裁切与条件编码 (Crop & Conditioning)",
+      "bounding": [
+        770,
+        -70,
+        740,
+        700
+      ],
+      "color": "#555555",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "4. 采样与音画联合解码 (Sampling & AV Decode)",
+      "bounding": [
+        1530,
+        -70,
+        640,
+        700
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "5. 音画合成与保存 (Video Output)",
+      "bounding": [
+        2190,
+        -70,
+        440,
+        700
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "workflow_meta": {
+      "kit": "PromptAssistant_H3_Kit",
+      "schema_version": "1.1",
+      "track": "FL2VA",
+      "mode": "single"
+    },
+    "ds": {
+      "scale": 0.5698142717469413,
+      "offset": [
+        2251.2303575370915,
+        1405.3337292724382
+      ]
+    }
+  },
+  "version": 0.4
+}

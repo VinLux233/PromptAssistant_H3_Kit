@@ -1,0 +1,108 @@
+# PromptAssistant_H3_Kit
+
+**PromptAssistant_H3_Kit** 是面向 MiniMax-H3 单镜影视工作流的独立开源轻量工具包（**MIT License**），与前端策划工具 [`Prompt_assistant`](https://github.com/VinLux233/Prompt_assistant) 解耦。  
+本仓库**仅包含纯文本代码、JSON 契约、ComfyUI 离线解析节点、4 套原子工作流与独立后处理脚本**，绝不打包 ComfyUI 本体、Tela 二进制或任何模型权重文件。
+
+---
+
+## 3 步快速上手
+
+### 第 1 步：安装 ComfyUI 插件与工作流（零核心依赖改动）
+本工具包严禁修改或重装 ComfyUI 的 `torch` / `cuda` / `numpy` 环境。先使用 `--dry-run` 预览，再执行安全拷贝（或加 `--link` 创建软链接/目录联接）：
+
+```powershell
+# Windows（预览 -> 拷贝安装）
+.\setup\install_deps.bat "<COMFYUI_ROOT>" --dry-run
+.\setup\install_deps.bat "<COMFYUI_ROOT>"
+
+# 若希望随仓库同步更新，可改用目录联接（Junction）：
+.\setup\install_deps.bat "<COMFYUI_ROOT>" --link
+```
+
+```bash
+# Linux / macOS
+./setup/install_deps.sh "<COMFYUI_ROOT>" --dry-run
+./setup/install_deps.sh "<COMFYUI_ROOT>"
+```
+
+安装完成后，会在 `<COMFYUI_ROOT>` 写入两处文件：
+- `custom_nodes/director_json_parser/`（7 个离线节点 + 只读前端预览扩展）
+- `user/default/workflows/Director_H3_Kit/`（4 套即拖即用工作流 JSON）
+
+### 第 2 步：按硬件档位准备模型（强烈建议 SSD 装程序 + HDD 放模型与项目）
+查阅 [setup/models_manifest.json](setup/models_manifest.json)，按你的显卡显存档位从官方仓库下载对应权重，并放置到 ComfyUI 模型目录（建议将 `models/`、缓存与项目渲染目录放在大容量机械硬盘 HDD 上，避免耗尽系统盘 SSD）：
+
+| 硬件档位 (`hardware_tier`) | 显存 / 内存要求 | 视觉参考上限 | 推荐默认规格 | 关键防坑约束 |
+| :--- | :--- | :---: | :---: | :--- |
+| **`flagship_24g`** | 24GB VRAM / 64GB RAM | `<= 9` 张 | `1152×640 @ 124f` | INT8 权重可全驻留显存，支持 `pdd_8step` / `turbo_4step` |
+| **`balanced_16g`** | 16GB VRAM / 48GB RAM | `<= 9` 张 | `896×512 @ 107f` | 推荐 `pdd_8step` + 块卸载；生图可选 `FLUX.1-schnell` |
+| **`entry_8g`** | 8GB VRAM / 32GB RAM | **`<= 3` 张** | `768×448 @ 73f` | 需配置 **32–48 GB 虚拟内存**，**禁止 `accel_cache_only`** |
+
+### 第 3 步：运行全链路（前端策划 → ComfyUI 生成 → 2K 超分与粗剪）
+1. 在 `Prompt_assistant` 的「🎬 导演工作台」完成创意共创、剧本、资产与分镜编排，点击「导出可读 ZIP」并解压至本地项目文件夹（如 `./my_project/`）。
+2. 重启/刷新 ComfyUI，依次运行 `Director_H3_Kit/` 中的原子工作流：
+   - **`01_asset_gen.json`**：自动建目录、跳过 `voice` 资产，按资产名递增保存候选图，勾选 `also_save_as_approved` 一键定版。
+   - **`03_h3_ref2va.json`**（或 **`02_h3_fl2va.json`**）：`DirectorShotPicker` 原生支持 `ALL_SEQUENTIAL` 一键按序串行跑完全部镜头，归档至 `03_previz/` 或 `04_final_shots/` 并自动触发粗剪预览。
+   - **`04_rough_cut.json`**：随时按清单顺序手动重拼 `06_export/rough_cut_preview.mp4`。
+3. 需要交付 2K 超分与音画淡入淡出粗剪时，运行离线后处理批脚本：
+
+```powershell
+# 先 dry-run 预览完整命令链（零副作用）
+python post/run_upscale_and_roughcut.py --project-root ./my_project --stage final --dry-run
+
+# 实际执行 2K 超分（auto 在无 Tela 超分权重时自动降级为 ffmpeg_lanczos 长边 2048 + CRF 16）+ 0.35s 音画淡入淡出
+python post/run_upscale_and_roughcut.py --project-root ./my_project --stage final --upscale-backend auto --crossfade-sec 0.35
+```
+
+---
+
+## 仓库目录与核心组件
+
+```text
+PromptAssistant_H3_Kit/
+├── schema/project_manifest.v1_1.schema.json    # 跨端冻结的 v1.1 清单契约
+├── custom_nodes/director_json_parser/          # ComfyUI 离线解析插件（零网络端口）
+│   ├── manifest_core.py                        # 纯离线解析、路径安全校验与磁盘真相校验库
+│   ├── nodes.py                                # 7 个 ComfyUI 自定义节点
+│   └── web/manifest_browser_preview.js         # 只读摘要面板与下拉联动脚本
+├── workflows/                                  # 4 套原子工作流 JSON（零绝对盘符路径）
+│   ├── 01_asset_gen.json
+│   ├── 02_h3_fl2va.json
+│   ├── 03_h3_ref2va.json
+│   └── 04_rough_cut.json
+├── post/run_upscale_and_roughcut.py            # 2K 超分 + xfade/acrossfade 离线批处理脚本
+├── setup/                                      # 安装脚本（.bat/.sh）与三档硬件模型清单
+└── tests/                                      # pytest 全套单元测试与 9 份跨端共用夹具
+```
+
+### 7 个 ComfyUI 自定义节点
+1. `DirectorManifestBrowser`：读取并校验 `project_manifest.json`，支持 `auto_create_dirs` 自动建齐项目目录，并向前端推送资产/分轨镜头下拉列表。
+2. `DirectorAssetPicker`：自动跳过 `type == "voice"`，按 ID 或索引选择视觉资产并输出提示词与相对路径。
+3. `DirectorAssetSaver`：按 `<project_root>/01_assets/_candidates/<asset_id>/<asset_id>_0001.png` 递增落盘，可选同步定版。
+4. `DirectorShotPicker`：支持 `ALL / Ref2VA / FL2VA` 过滤、`previz / final` 阶段切换及原生 `OUTPUT_IS_LIST`（`ALL_SEQUENTIAL` / `SINGLE_SHOT`）逐镜串行执行，并在资产缺失/0 字节时严格阻断。
+5. `DirectorLoadRefImage`：直接从项目目录读取 `ref_asset_paths_json` 指向的定版参考图，无需拷贝至 ComfyUI 全局 `input/`。
+6. `DirectorVideoArchive`：从 `VHS_VideoCombine` 输出中优先提取 `-audio.mp4` 并以干净单 `.mp4` 后缀归档至项目目录。
+7. `DirectorRoughCutPreview`：支持 `INPUT_IS_LIST`，严格按 `manifest["clips"]` 原始顺序拼接成片至 `06_export/rough_cut_preview.mp4`。
+
+---
+
+## 本地开发与测试
+
+```powershell
+uv run --with pytest pytest -v
+```
+
+---
+
+## 上游组件协议与商用合规说明
+
+> **免责声明**：本仓库自身代码与 JSON 契约采用 **MIT License** 开源，不包含任何上游二进制或模型权重。以下协议摘要仅供参考，**实际商用与分发请务必以各上游官方仓库最新 LICENSE 原文为准**。
+
+| 组件 / 权重 | 所属关系 | 协议类型 | 合规说明 |
+| :--- | :--- | :--- | :--- |
+| **PromptAssistant_H3_Kit**（本仓库） | 本项目 | **MIT** | 纯文本插件/脚本/契约，允许自由修改与商用 |
+| **ComfyUI** | 外部独立安装 | **GPL-3.0** | 严禁打包进本仓库；用户自行安装运行 |
+| **MiniMax-H3 底座与 VAE** | 外部官方下载 | **MiniMax 社区协议** | 请核对 MiniMaxAI 官方模型仓库的商用与衍生条款 |
+| **MiniMax-H3 PDD 加速权重** | 外部官方下载 | **Apache-2.0** | 宽松开源协议，需保留版权与声明 |
+| **Tela 独立推理引擎（可选）** | 外部独立安装 | **BUSL-1.1** | 商业源码许可（存在免费营收上限），严禁打包进本仓库 |
+| **FLUX.1 [schnell]（可选生图替代）** | 外部官方下载 | **Apache-2.0** | 商用友好生图底座；本仓库不内置任何非商用默认权重 |

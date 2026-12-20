@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.1",
+  "project_id": "err_frames_not_17k5",
+  "genre_preset": "commercial_tvc",
+  "hardware_tier": "flagship_24g",
+  "assets": [
+    {
+      "asset_id": "prod_tea_can",
+      "type": "prop",
+      "tier": "hero",
+      "status": "approved",
+      "output_rel_path": "01_assets/prod_tea_can.png"
+    }
+  ],
+  "clips": [
+    {
+      "clip_id": "SH010_C01",
+      "track": "FL2VA",
+      "width": 1152,
+      "height": 640,
+      "frames": 120,
+      "accel_preset": "none",
+      "sampler": "euler",
+      "steps": 20,
+      "prompt": "Invalid frames ((120 - 5) % 17 != 0)",
+      "previz_rel_path": "03_previz/SH010_C01.mp4",
+      "final_rel_path": "04_final_shots/SH010_C01.mp4"
+    }
+  ]
+}

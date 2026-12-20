@@ -1,0 +1,103 @@
+{
+  "last_node_id": 3,
+  "last_link_id": 1,
+  "nodes": [
+    {
+      "id": 3,
+      "type": "Note",
+      "pos": [-520, 0],
+      "size": [400, 320],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": { "Node name for S&R": "Note" },
+      "title": "Note: 04_rough_cut 多镜顺序粗剪预览",
+      "color": "#222",
+      "bgcolor": "#000",
+      "widgets_values": [
+        "【04_rough_cut · 多镜顺序粗剪预览】\n\n■ 使用方法：\n1. 在两个绿色节点填写相同的 project_root。\n2. 选择 render_stage（previz 或 final）与输出文件名（默认 rough_cut_preview.mp4）。\n3. 点击运行：自动严格按 project_manifest.json 中 clips 的原始顺序收集已生成的 MP4，通过 ffmpeg 无损/回退重编码拼接至 <project_root>/06_export/rough_cut_preview.mp4。\n4. 未生成的镜头会在 missing_clips_text 中列出，不影响已生成镜头的预览拼接。"
+      ]
+    },
+    {
+      "id": 1,
+      "type": "DirectorManifestBrowser",
+      "pos": [-60, 0],
+      "size": [380, 280],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        { "name": "manifest_json", "type": "STRING", "links": [1], "slot_index": 0 },
+        { "name": "project_id", "type": "STRING", "links": null, "slot_index": 1 },
+        { "name": "genre_preset", "type": "STRING", "links": null, "slot_index": 2 },
+        { "name": "hardware_tier", "type": "STRING", "links": null, "slot_index": 3 },
+        { "name": "summary_text", "type": "STRING", "links": null, "slot_index": 4 }
+      ],
+      "properties": { "Node name for S&R": "DirectorManifestBrowser" },
+      "title": "★ [可修改] 1. 加载项目清单 (Manifest Browser)",
+      "color": "#232",
+      "bgcolor": "#353",
+      "widgets_values": ["./sample_project", "project_manifest.json", false, true],
+      "widgets_values_named": {
+        "project_root": "./sample_project",
+        "manifest_rel_path": "project_manifest.json",
+        "check_disk_files": false,
+        "auto_create_dirs": true
+      }
+    },
+    {
+      "id": 2,
+      "type": "DirectorRoughCutPreview",
+      "pos": [420, 0],
+      "size": [420, 240],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        { "name": "manifest_json", "type": "STRING", "link": 1 }
+      ],
+      "outputs": [
+        { "name": "merged_video_path", "type": "STRING", "links": null, "slot_index": 0 },
+        { "name": "included_count", "type": "INT", "links": null, "slot_index": 1 },
+        { "name": "missing_clips_text", "type": "STRING", "links": null, "slot_index": 2 }
+      ],
+      "properties": { "Node name for S&R": "DirectorRoughCutPreview" },
+      "title": "★ [可修改] 2. 按序粗剪拼接导出 (06_export/)",
+      "color": "#232",
+      "bgcolor": "#353",
+      "widgets_values": ["./sample_project", "previz", "rough_cut_preview.mp4"]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "STRING"]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "1. 项目清单入口 (Manifest)",
+      "bounding": [-90, -70, 440, 390],
+      "color": "#2f6b4f",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "2. 多镜顺序粗剪导出 (06_export/)",
+      "bounding": [390, -70, 480, 390],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "workflow_meta": {
+      "kit": "PromptAssistant_H3_Kit",
+      "schema_version": "1.1",
+      "stage": "rough_cut",
+      "mode": "single"
+    }
+  },
+  "version": 0.4
+}

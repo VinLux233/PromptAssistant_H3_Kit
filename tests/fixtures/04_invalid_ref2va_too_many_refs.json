@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.1",
+  "project_id": "err_ref2va_too_many_refs",
+  "genre_preset": "short_drama",
+  "hardware_tier": "entry_8g",
+  "assets": [
+    { "asset_id": "a1", "type": "character", "tier": "hero", "output_rel_path": "01_assets/a1.png" },
+    { "asset_id": "a2", "type": "character", "tier": "hero", "output_rel_path": "01_assets/a2.png" },
+    { "asset_id": "a3", "type": "prop", "tier": "hero", "output_rel_path": "01_assets/a3.png" },
+    { "asset_id": "a4", "type": "scene", "tier": "hero", "output_rel_path": "01_assets/a4.png" }
+  ],
+  "clips": [
+    {
+      "clip_id": "SH010_C01",
+      "track": "Ref2VA",
+      "width": 480,
+      "height": 832,
+      "frames": 73,
+      "accel_preset": "none",
+      "sampler": "euler",
+      "steps": 20,
+      "ref_asset_ids": ["a1", "a2", "a3", "a4"],
+      "prompt": "entry_8g exceeds max 3 visual refs (flagship/balanced max is 9)",
+      "previz_rel_path": "03_previz/SH010_C01.mp4",
+      "final_rel_path": "04_final_shots/SH010_C01.mp4"
+    }
+  ]
+}
