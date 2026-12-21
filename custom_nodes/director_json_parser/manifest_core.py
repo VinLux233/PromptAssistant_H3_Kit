@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Collection, Iterable
 
@@ -460,6 +462,87 @@ def _strip_video_ext(rel_path: str) -> str:
     return rel_path
 
 
+def apply_prompt_edits(
+    base_prompt: str,
+    prompt_override: str = "",
+    prompt_append: str = "",
+) -> str:
+    """Apply optional full override and/or comma-joined suffix to a base prompt."""
+    override = (prompt_override or "").strip()
+    append = (prompt_append or "").strip()
+    if not override and not append:
+        return base_prompt
+
+    core = override if override else (base_prompt or "").strip()
+    if not append:
+        return core
+    if not core:
+        return append
+
+    left = core.rstrip(",， ")
+    right = append.lstrip(",， ")
+    if not left:
+        return right
+    if not right:
+        return left
+    return f"{left}, {right}"
+
+
+def update_manifest_prompt(
+    project_root: str | Path,
+    manifest_rel_path: str,
+    item_type: str,
+    item_id: str,
+    new_prompt: str,
+) -> Path:
+    """Atomically update an asset or clip prompt in project_manifest.json."""
+    if item_type not in ("asset", "clip"):
+        raise ValueError(f"item_type must be 'asset' or 'clip', got {item_type!r}")
+
+    manifest_path = resolve_safe_rel_path(project_root, manifest_rel_path)
+    manifest = load_manifest(manifest_path)
+
+    list_key = "assets" if item_type == "asset" else "clips"
+    id_key = "asset_id" if item_type == "asset" else "clip_id"
+    items = manifest.get(list_key)
+    if not isinstance(items, list):
+        raise ValueError(f"Manifest field {list_key!r} must be a list")
+
+    target_item: dict[str, Any] | None = None
+    for item in items:
+        if isinstance(item, dict) and item.get(id_key) == item_id:
+            target_item = item
+            break
+
+    if target_item is None:
+        raise ValueError(f"{item_type} with {id_key}={item_id!r} not found in manifest")
+
+    target_item["prompt"] = str(new_prompt)
+
+    payload = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=manifest_path.parent,
+            prefix=f".{manifest_path.stem}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(payload)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, manifest_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+    return manifest_path
+
+
 def list_clips_by_track(
     manifest: dict[str, Any],
     track: str,
@@ -488,50 +571,3 @@ def list_clips_by_track(
             item["resolved_output_path"] = str(resolve_safe_rel_path(root_path, clip[output_key]))
         result.append(item)
     return result
-
-
-def collect_ordered_clip_videos(
-    manifest: dict[str, Any],
-    project_root: str | Path,
-    render_stage: str = "previz",
-) -> tuple[list[Path], list[str]]:
-    """Collect existing non-empty clip MP4 paths in exact manifest order, plus missing clip IDs."""
-    if render_stage not in RENDER_STAGES:
-        raise ValueError(f"render_stage must be one of {sorted(RENDER_STAGES)}, got {render_stage!r}")
-
-    output_key = "previz_rel_path" if render_stage == "previz" else "final_rel_path"
-    root_path = Path(project_root).resolve()
-
-    existing: list[Path] = []
-    missing: list[str] = []
-    for clip in manifest.get("clips", []):
-        clip_id = str(clip.get("clip_id", ""))
-        rel_path = clip.get(output_key)
-        if not isinstance(rel_path, str) or not rel_path.strip():
-            missing.append(clip_id)
-            continue
-
-        exact = resolve_safe_rel_path(root_path, rel_path)
-        if _file_exists_and_non_empty(exact):
-            existing.append(exact)
-            continue
-
-        # Also support VHS_VideoCombine numbered/audio suffix (e.g. SH010_C01*.mp4) picking latest mtime
-        parent = exact.parent
-        matched: Path | None = None
-        if parent.is_dir():
-            candidates = [
-                p
-                for p in parent.glob(f"{exact.stem}*.mp4")
-                if _file_exists_and_non_empty(p)
-            ]
-            if candidates:
-                candidates.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
-                matched = candidates[-1]
-
-        if matched is not None:
-            existing.append(matched)
-        else:
-            missing.append(clip_id)
-
-    return existing, missing

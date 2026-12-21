@@ -11,26 +11,48 @@ from typing import Any
 
 try:
     from .manifest_core import (
+        apply_prompt_edits,
         collect_ordered_clip_videos,
         ensure_project_dirs,
         list_clips_by_track,
         list_image_assets,
         load_manifest,
         resolve_safe_rel_path,
+        update_manifest_prompt,
         validate_manifest,
     )
 except ImportError:  # pragma: no cover
     from manifest_core import (
+        apply_prompt_edits,
         collect_ordered_clip_videos,
         ensure_project_dirs,
         list_clips_by_track,
         list_image_assets,
         load_manifest,
         resolve_safe_rel_path,
+        update_manifest_prompt,
         validate_manifest,
     )
 
 CATEGORY = "DirectorJSON"
+
+
+class _NodeUIResult(dict):
+    """ComfyUI {'ui': ..., 'result': ...} dict that also supports tuple indexing and unpacking."""
+
+    def __init__(self, ui: dict[str, Any], result: tuple[Any, ...]) -> None:
+        super().__init__(ui=ui, result=result)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, (int, slice)):
+            return super().__getitem__("result")[key]
+        return super().__getitem__(key)
+
+    def __iter__(self):
+        return iter(super().__getitem__("result"))
+
+    def __len__(self) -> int:
+        return len(super().__getitem__("result"))
 
 
 def _parse_manifest_json(manifest_json: str) -> dict[str, Any]:
@@ -108,6 +130,20 @@ def _build_clip_choices(manifest: dict[str, Any]) -> tuple[list[str], dict[str, 
             _format_clip_choice(i, t_total, clip) for i, clip in enumerate(t_clips, 1)
         ]
     return all_choices, by_track
+
+
+def _build_prompt_maps(manifest: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+    asset_prompts = {
+        str(asset["asset_id"]): str(asset.get("prompt", ""))
+        for asset in list_image_assets(manifest)
+        if "asset_id" in asset
+    }
+    clip_prompts = {
+        str(clip["clip_id"]): str(clip.get("prompt", ""))
+        for clip in manifest.get("clips", [])
+        if isinstance(clip, dict) and "clip_id" in clip
+    }
+    return asset_prompts, clip_prompts
 
 
 def _build_summary_text(manifest: dict[str, Any]) -> str:
@@ -192,12 +228,15 @@ class DirectorManifestBrowser:
         hardware_tier = str(manifest["hardware_tier"])
         summary_text = _build_summary_text(manifest)
         clip_choices, clip_choices_by_track = _build_clip_choices(manifest)
+        asset_prompts, clip_prompts = _build_prompt_maps(manifest)
         return {
             "ui": {
                 "summary": [summary_text],
                 "asset_choices": _build_asset_choices(manifest),
                 "clip_choices": clip_choices,
                 "clip_choices_by_track": [clip_choices_by_track],
+                "asset_prompts": [asset_prompts],
+                "clip_prompts": [clip_prompts],
             },
             "result": (
                 manifest_json,
@@ -234,6 +273,10 @@ class DirectorAssetPicker:
             "optional": {
                 "asset_id": ("STRING", {"default": ""}),
                 "index": ("INT", {"default": 0, "min": 0, "step": 1}),
+                "prompt_override": ("STRING", {"default": "", "multiline": True}),
+                "prompt_append": ("STRING", {"default": "", "multiline": False}),
+                "save_override_to_manifest": ("BOOLEAN", {"default": False}),
+                "manifest_rel_path": ("STRING", {"default": "project_manifest.json"}),
             },
         }
 
@@ -243,18 +286,42 @@ class DirectorAssetPicker:
         project_root: str,
         asset_id: str = "",
         index: int = 0,
-    ) -> tuple[str, str, str, str, str, bool]:
+        prompt_override: str = "",
+        prompt_append: str = "",
+        save_override_to_manifest: bool = False,
+        manifest_rel_path: str = "project_manifest.json",
+    ) -> _NodeUIResult:
         manifest = _parse_manifest_json(manifest_json)
         root = project_root if project_root.strip() else None
         image_assets = list_image_assets(manifest, project_root=root)
         asset = _select_item(image_assets, "asset_id", asset_id, index, "Image asset")
-        return (
-            str(asset["asset_id"]),
-            str(asset.get("prompt", "")),
-            str(asset["output_rel_path"]),
-            str(asset.get("candidate_prefix") or ""),
-            str(asset.get("resolved_output_path", "")),
-            bool(asset.get("exists_on_disk", False)),
+        base_prompt = str(asset.get("prompt", ""))
+        final_prompt = apply_prompt_edits(
+            base_prompt,
+            prompt_override=prompt_override,
+            prompt_append=prompt_append,
+        )
+        if save_override_to_manifest and final_prompt != base_prompt and root is not None:
+            update_manifest_prompt(
+                root,
+                manifest_rel_path,
+                "asset",
+                str(asset["asset_id"]),
+                final_prompt,
+            )
+        return _NodeUIResult(
+            ui={
+                "base_prompt": [base_prompt],
+                "final_prompt": [final_prompt],
+            },
+            result=(
+                str(asset["asset_id"]),
+                final_prompt,
+                str(asset["output_rel_path"]),
+                str(asset.get("candidate_prefix") or ""),
+                str(asset.get("resolved_output_path", "")),
+                bool(asset.get("exists_on_disk", False)),
+            ),
         )
 
 
@@ -316,6 +383,10 @@ class DirectorShotPicker:
             "optional": {
                 "clip_id": ("STRING", {"default": ""}),
                 "index": ("INT", {"default": 0, "min": 0, "step": 1}),
+                "prompt_override": ("STRING", {"default": "", "multiline": True}),
+                "prompt_append": ("STRING", {"default": "", "multiline": False}),
+                "save_override_to_manifest": ("BOOLEAN", {"default": False}),
+                "manifest_rel_path": ("STRING", {"default": "project_manifest.json"}),
             },
         }
 
@@ -328,7 +399,11 @@ class DirectorShotPicker:
         run_mode: str = "ALL_SEQUENTIAL",
         clip_id: str = "",
         index: int = 0,
-    ) -> tuple[list[Any], ...]:
+        prompt_override: str = "",
+        prompt_append: str = "",
+        save_override_to_manifest: bool = False,
+        manifest_rel_path: str = "project_manifest.json",
+    ) -> _NodeUIResult:
         if not project_root or not project_root.strip():
             raise ValueError("project_root must be a non-empty path")
 
@@ -349,12 +424,18 @@ class DirectorShotPicker:
         else:
             raise ValueError(f"run_mode must be 'ALL_SEQUENTIAL' or 'SINGLE_SHOT', got {run_mode!r}")
 
+        is_multi_shot_batch = run_mode == "ALL_SEQUENTIAL" and len(selected_clips) > 1
+        effective_override = "" if is_multi_shot_batch else prompt_override
+        allow_save = bool(save_override_to_manifest) and not is_multi_shot_batch
+
         asset_index = {
             a["asset_id"]: a for a in manifest.get("assets", []) if isinstance(a, dict) and "asset_id" in a
         }
 
         total_clips = len(clips)
         columns: list[list[Any]] = [[] for _ in range(len(self.RETURN_TYPES))]
+        base_prompts: list[str] = []
+        final_prompts: list[str] = []
 
         for selected in selected_clips:
             referenced_ids = list(selected.get("ref_asset_ids", []))
@@ -398,10 +479,27 @@ class DirectorShotPicker:
                 ref_paths = [first_frame_path]
 
             last_frame_rel_path = str(selected.get("last_frame_rel_path") or "")
+            base_prompt = str(selected["prompt"])
+            final_prompt = apply_prompt_edits(
+                base_prompt,
+                prompt_override=effective_override,
+                prompt_append=prompt_append,
+            )
+            if allow_save and final_prompt != base_prompt:
+                update_manifest_prompt(
+                    project_root,
+                    manifest_rel_path,
+                    "clip",
+                    str(selected["clip_id"]),
+                    final_prompt,
+                )
+
+            base_prompts.append(base_prompt)
+            final_prompts.append(final_prompt)
 
             row = (
                 str(selected["clip_id"]),
-                str(selected["prompt"]),
+                final_prompt,
                 int(selected["width"]),
                 int(selected["height"]),
                 int(selected["frames"]),
@@ -421,7 +519,13 @@ class DirectorShotPicker:
             for col_idx, val in enumerate(row):
                 columns[col_idx].append(val)
 
-        return tuple(columns)
+        return _NodeUIResult(
+            ui={
+                "base_prompt": base_prompts,
+                "final_prompt": final_prompts,
+            },
+            result=tuple(columns),
+        )
 
 
 def _to_uint8_rows(image_item: Any) -> tuple[int, int, list[bytes]]:
