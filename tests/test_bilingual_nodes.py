@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import importlib
+import json
+import shutil
+import sys
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
+CUSTOM_NODES_DIR = REPO_ROOT / "custom_nodes"
+
+if str(CUSTOM_NODES_DIR) not in sys.path:
+    sys.path.insert(0, str(CUSTOM_NODES_DIR))
+
+
+def _setup_bilingual_project(tmp_path: Path, *, with_zh: bool = True) -> tuple[Path, dict]:
+    manifest_src = FIXTURES_DIR / "00_valid_minimal.json"
+    manifest_dst = tmp_path / "project_manifest.json"
+    shutil.copyfile(manifest_src, manifest_dst)
+    manifest = json.loads(manifest_dst.read_text(encoding="utf-8"))
+    if with_zh:
+        manifest["assets"][0]["prompt_zh"] = "深色青石台上的极简青瓷茶罐，柔和影棚轮廓光"
+        manifest["assets"][1]["prompt_zh"] = "大广角极简东方茶室，清晨阳光穿透障子门"
+        manifest["clips"][0]["prompt_zh"] = "镜头缓慢推近青瓷茶罐，细微茶雾袅袅升起"
+        manifest["clips"][1]["prompt_zh"] = "茶罐静置在阳光洒入的茶室中央，镜头轻柔横摇"
+        manifest_dst.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    for asset in manifest.get("assets", []):
+        target = tmp_path / asset["output_rel_path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"non-empty-placeholder")
+    return manifest_dst, manifest
+
+
+class TestPromptTranslator:
+    def test_contains_cjk_detects_chinese_and_pure_english(self) -> None:
+        from director_json_parser.prompt_translator import contains_cjk
+
+        assert contains_cjk("去掉所有文字，改成悬浮的蓝色抽象符文") is True
+        assert contains_cjk("Celadon tea canister 加上柔和晨光") is True
+        assert contains_cjk("A minimalist celadon tea canister on dark slate table.") is False
+        assert contains_cjk("") is False
+
+    def test_mode_off_or_english_text_never_calls_network(self) -> None:
+        from director_json_parser.prompt_translator import maybe_translate_prompt_to_en
+
+        zh_text = "去掉所有文字，改成悬浮的蓝色抽象符文"
+        en_text = "A glowing blue abstract rune floating silently in midair."
+
+        with mock.patch("urllib.request.urlopen") as mock_open:
+            res_off = maybe_translate_prompt_to_en(zh_text, mode="off")
+            assert res_off.text == zh_text
+            assert res_off.translated is False
+            assert res_off.warnings == []
+
+            res_en = maybe_translate_prompt_to_en(en_text, mode="translate_via_llm")
+            assert res_en.text == en_text
+            assert res_en.translated is False
+            assert res_en.warnings == []
+            mock_open.assert_not_called()
+
+    def test_translate_via_llm_succeeds_with_mock_openai_response(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from director_json_parser.prompt_translator import maybe_translate_prompt_to_en
+
+        monkeypatch.setenv("DIRECTOR_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+        monkeypatch.setenv("DIRECTOR_LLM_MODEL", "qwen2.5:7b")
+        monkeypatch.delenv("DIRECTOR_LLM_API_KEY", raising=False)
+
+        fake_body = json.dumps({
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            "Remove all visible text and replace it with glowing blue abstract "
+                            "runes hovering softly in cinematic ambient light."
+                        )
+                    }
+                }
+            ]
+        }).encode("utf-8")
+
+        fake_resp = mock.MagicMock()
+        fake_resp.read.return_value = fake_body
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+
+        with mock.patch("urllib.request.urlopen", return_value=fake_resp) as mock_open:
+            res = maybe_translate_prompt_to_en(
+                "去掉所有文字，改成悬浮的蓝色抽象符文",
+                mode="translate_via_llm",
+            )
+            assert res.translated is True
+            assert "glowing blue abstract runes" in res.text
+            assert res.warnings == []
+            mock_open.assert_called_once()
+
+    def test_translate_via_llm_gracefully_falls_back_when_unconfigured_or_network_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from director_json_parser.prompt_translator import maybe_translate_prompt_to_en
+
+        zh_text = "去掉所有文字，改成悬浮的蓝色抽象符文"
+
+        # 1. Missing DIRECTOR_LLM_BASE_URL -> graceful fallback, no exception
+        monkeypatch.delenv("DIRECTOR_LLM_BASE_URL", raising=False)
+        res_unconfigured = maybe_translate_prompt_to_en(zh_text, mode="translate_via_llm")
+        assert res_unconfigured.text == zh_text
+        assert res_unconfigured.translated is False
+        assert len(res_unconfigured.warnings) >= 1
+        assert "DIRECTOR_LLM_BASE_URL" in res_unconfigured.warnings[0]
+
+        # 2. Network error -> graceful fallback, no exception
+        monkeypatch.setenv("DIRECTOR_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("connection refused")):
+            res_err = maybe_translate_prompt_to_en(zh_text, mode="translate_via_llm")
+            assert res_err.text == zh_text
+            assert res_err.translated is False
+            assert len(res_err.warnings) >= 1
+
+
+class TestBilingualComfyNodes:
+    def test_manifest_browser_exposes_prompt_zh_maps_with_old_manifest_compat(
+        self, tmp_path: Path
+    ) -> None:
+        pkg = importlib.import_module("director_json_parser")
+        browser = pkg.NODE_CLASS_MAPPINGS["DirectorManifestBrowser"]()
+
+        # Bilingual v1.5 manifest
+        proj_zh = tmp_path / "with_zh"
+        proj_zh.mkdir()
+        _setup_bilingual_project(proj_zh, with_zh=True)
+        out_zh = browser.load_project_manifest(
+            project_root=str(proj_zh), manifest_rel_path="project_manifest.json"
+        )
+        assert "asset_prompts_zh" in out_zh["ui"]
+        assert "clip_prompts_zh" in out_zh["ui"]
+        assert isinstance(out_zh["ui"]["asset_prompts_zh"], list)
+        assert isinstance(out_zh["ui"]["clip_prompts_zh"], list)
+        assert out_zh["ui"]["asset_prompts_zh"][0]["prod_tea_can"] == "深色青石台上的极简青瓷茶罐，柔和影棚轮廓光"
+        assert "voice_narrator" not in out_zh["ui"]["asset_prompts_zh"][0]
+        assert out_zh["ui"]["clip_prompts_zh"][0]["SH020_C01"] == "茶罐静置在阳光洒入的茶室中央，镜头轻柔横摇"
+
+        # Legacy manifest without prompt_zh
+        proj_old = tmp_path / "legacy"
+        proj_old.mkdir()
+        _setup_bilingual_project(proj_old, with_zh=False)
+        out_old = browser.load_project_manifest(
+            project_root=str(proj_old), manifest_rel_path="project_manifest.json"
+        )
+        assert out_old["ui"]["asset_prompts_zh"][0]["prod_tea_can"] == ""
+        assert out_old["ui"]["clip_prompts_zh"][0]["SH010_C01"] == ""
+
+    def test_asset_and_shot_pickers_support_zh_to_en_mode_and_writeback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pkg = importlib.import_module("director_json_parser")
+        manifest_dst, _ = _setup_bilingual_project(tmp_path, with_zh=True)
+        manifest_json = manifest_dst.read_text(encoding="utf-8")
+
+        asset_cls = pkg.NODE_CLASS_MAPPINGS["DirectorAssetPicker"]
+        shot_cls = pkg.NODE_CLASS_MAPPINGS["DirectorShotPicker"]
+        assert "zh_to_en_mode" in asset_cls.INPUT_TYPES()["optional"]
+        assert "zh_to_en_mode" in shot_cls.INPUT_TYPES()["optional"]
+
+        # Mode off: Chinese override passes straight through (native Qwen3 encoder friendly)
+        asset_picker = asset_cls()
+        out_off = asset_picker.pick_asset(
+            manifest_json=manifest_json,
+            project_root=str(tmp_path),
+            asset_id="prod_tea_can",
+            prompt_override="去掉所有文字，改成悬浮的蓝色抽象符文",
+            zh_to_en_mode="off",
+        )
+        assert out_off[1] == "去掉所有文字，改成悬浮的蓝色抽象符文"
+
+        # Mode translate_via_llm + save_override_to_manifest=True
+        monkeypatch.setenv("DIRECTOR_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+        fake_body = json.dumps({
+            "choices": [
+                {
+                    "message": {
+                        "content": "Floating blue abstract runes glowing gently above a dark slate table with no text."
+                    }
+                }
+            ]
+        }).encode("utf-8")
+        fake_resp = mock.MagicMock()
+        fake_resp.read.return_value = fake_body
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+
+        with mock.patch("urllib.request.urlopen", return_value=fake_resp):
+            out_tr = asset_picker.pick_asset(
+                manifest_json=manifest_json,
+                project_root=str(tmp_path),
+                asset_id="prod_tea_can",
+                prompt_override="去掉所有文字，改成悬浮的蓝色抽象符文",
+                zh_to_en_mode="translate_via_llm",
+                save_override_to_manifest=True,
+                manifest_rel_path="project_manifest.json",
+            )
+            assert "Floating blue abstract runes" in out_tr[1]
+            reloaded = json.loads(manifest_dst.read_text(encoding="utf-8"))
+            assert reloaded["assets"][0]["prompt"] == out_tr[1]
+
+            shot_picker = shot_cls()
+            out_shot = shot_picker.pick_shot(
+                manifest_json=manifest_json,
+                project_root=str(tmp_path),
+                track_filter="Ref2VA",
+                render_stage="previz",
+                run_mode="SINGLE_SHOT",
+                clip_id="SH020_C01",
+                prompt_override="镜头缓缓拉远，茶室晨光柔和散开",
+                zh_to_en_mode="translate_via_llm",
+            )
+            assert "Floating blue abstract runes" in out_shot[1][0]

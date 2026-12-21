@@ -37,6 +37,18 @@ function unwrapSinglePayload(raw) {
   return Array.isArray(raw) ? raw[0] : raw;
 }
 
+function formatBilingualPreview(zhPrompt, enPrompt) {
+  const zh = String(zhPrompt || "").trim();
+  const en = String(enPrompt || "").trim();
+  if (zh && en) {
+    return `【中文】${zh}\n\n【EN】${en}`;
+  }
+  if (zh) {
+    return `【中文】${zh}`;
+  }
+  return en;
+}
+
 function ensurePromptPreviewWidgets(node, mode) {
   if (!node || !Array.isArray(node.widgets)) {
     return null;
@@ -53,7 +65,7 @@ function ensurePromptPreviewWidgets(node, mode) {
     if (previewWidget.inputEl) {
       previewWidget.inputEl.readOnly = true;
       previewWidget.inputEl.style.opacity = "0.85";
-      previewWidget.inputEl.placeholder = "运行 ManifestBrowser 后将在此实时显示所选原词";
+      previewWidget.inputEl.placeholder = "运行 ManifestBrowser 后将在此实时显示所选原词（优先展示中文）";
     }
     previewWidget.serialize = false;
   }
@@ -63,13 +75,15 @@ function ensurePromptPreviewWidgets(node, mode) {
   if (!pullBtn && typeof node.addWidget === "function") {
     pullBtn = node.addWidget("button", buttonName, null, () => {
       const overrideWidget = node.widgets?.find((w) => w && w.name === "prompt_override");
-      const baseText =
-        typeof node._directorCurrentBasePrompt === "string" && node._directorCurrentBasePrompt
-          ? node._directorCurrentBasePrompt
-          : String(previewWidget?.value || "");
-      if (overrideWidget && baseText) {
-        overrideWidget.value = baseText;
-        overrideWidget.callback?.(baseText);
+      const pullText =
+        typeof node._directorCurrentPullPrompt === "string" && node._directorCurrentPullPrompt
+          ? node._directorCurrentPullPrompt
+          : typeof node._directorCurrentBasePrompt === "string" && node._directorCurrentBasePrompt
+            ? node._directorCurrentBasePrompt
+            : String(previewWidget?.value || "");
+      if (overrideWidget && pullText) {
+        overrideWidget.value = pullText;
+        overrideWidget.callback?.(pullText);
         node.setSize?.(node.computeSize());
         node.setDirtyCanvas?.(true, true);
       }
@@ -113,15 +127,18 @@ function refreshPromptPreview(node, mode) {
   }
 
   let promptMap = null;
+  let promptZhMap = null;
   let idWidgetName = "asset_id";
   let choicesList = null;
 
   if (mode === "asset") {
     promptMap = node._directorAssetPrompts;
+    promptZhMap = node._directorAssetPromptsZh;
     idWidgetName = "asset_id";
     choicesList = node._directorAssetChoices;
   } else {
     promptMap = node._directorClipPrompts;
+    promptZhMap = node._directorClipPromptsZh;
     idWidgetName = "clip_id";
     const trackWidget = node.widgets?.find((w) => w && w.name === "track_filter");
     const track = trackWidget?.value || "ALL";
@@ -133,17 +150,23 @@ function refreshPromptPreview(node, mode) {
     }
   }
 
-  if (!promptMap || typeof promptMap !== "object") {
+  if ((!promptMap || typeof promptMap !== "object") && (!promptZhMap || typeof promptZhMap !== "object")) {
     return;
   }
 
-  const selectedId = resolveSelectedId(node, idWidgetName, choicesList, promptMap);
-  const basePrompt = selectedId && Object.prototype.hasOwnProperty.call(promptMap, selectedId)
-    ? String(promptMap[selectedId] || "")
-    : "";
+  const selectedId = resolveSelectedId(node, idWidgetName, choicesList, promptMap || promptZhMap);
+  const enPrompt =
+    selectedId && promptMap && Object.prototype.hasOwnProperty.call(promptMap, selectedId)
+      ? String(promptMap[selectedId] || "").trim()
+      : "";
+  const zhPrompt =
+    selectedId && promptZhMap && Object.prototype.hasOwnProperty.call(promptZhMap, selectedId)
+      ? String(promptZhMap[selectedId] || "").trim()
+      : "";
 
-  node._directorCurrentBasePrompt = basePrompt;
-  previewWidget.value = basePrompt;
+  node._directorCurrentBasePrompt = enPrompt;
+  node._directorCurrentPullPrompt = zhPrompt || enPrompt;
+  previewWidget.value = formatBilingualPreview(zhPrompt, enPrompt);
   node.setSize?.(node.computeSize());
   node.setDirtyCanvas?.(true, true);
 }
@@ -247,10 +270,18 @@ app.registerExtension({
       nodeType.prototype.onExecuted = function (message) {
         origOnExecuted?.apply(this, arguments);
         const previewWidget = ensurePromptPreviewWidgets(this, mode);
-        if (previewWidget && Array.isArray(message?.base_prompt) && message.base_prompt.length > 0) {
-          const baseText = String(message.base_prompt[0] || "");
-          this._directorCurrentBasePrompt = baseText;
-          previewWidget.value = baseText;
+        const enText =
+          Array.isArray(message?.base_prompt) && message.base_prompt.length > 0
+            ? String(message.base_prompt[0] || "").trim()
+            : "";
+        const zhText =
+          Array.isArray(message?.base_prompt_zh) && message.base_prompt_zh.length > 0
+            ? String(message.base_prompt_zh[0] || "").trim()
+            : "";
+        if (previewWidget && (enText || zhText)) {
+          this._directorCurrentBasePrompt = enText;
+          this._directorCurrentPullPrompt = zhText || enText;
+          previewWidget.value = formatBilingualPreview(zhText, enText);
           this.setSize?.(this.computeSize());
           this.setDirtyCanvas?.(true, true);
         }
@@ -284,9 +315,11 @@ app.registerExtension({
       this.setSize(this.computeSize());
 
       const assetPrompts = unwrapSinglePayload(message?.asset_prompts);
+      const assetPromptsZh = unwrapSinglePayload(message?.asset_prompts_zh);
       if (
         (Array.isArray(message?.asset_choices) && message.asset_choices.length > 0) ||
-        (assetPrompts && typeof assetPrompts === "object")
+        (assetPrompts && typeof assetPrompts === "object") ||
+        (assetPromptsZh && typeof assetPromptsZh === "object")
       ) {
         for (const picker of findTargetNodes(this, "DirectorAssetPicker")) {
           if (Array.isArray(message?.asset_choices) && message.asset_choices.length > 0) {
@@ -296,6 +329,9 @@ app.registerExtension({
           if (assetPrompts && typeof assetPrompts === "object") {
             picker._directorAssetPrompts = assetPrompts;
           }
+          if (assetPromptsZh && typeof assetPromptsZh === "object") {
+            picker._directorAssetPromptsZh = assetPromptsZh;
+          }
           ensurePromptPreviewWidgets(picker, "asset");
           refreshPromptPreview(picker, "asset");
         }
@@ -304,16 +340,21 @@ app.registerExtension({
       const byTrack = unwrapSinglePayload(message?.clip_choices_by_track);
       const allClips = message?.clip_choices;
       const clipPrompts = unwrapSinglePayload(message?.clip_prompts);
+      const clipPromptsZh = unwrapSinglePayload(message?.clip_prompts_zh);
       if (
         (byTrack && typeof byTrack === "object") ||
         (Array.isArray(allClips) && allClips.length > 0) ||
-        (clipPrompts && typeof clipPrompts === "object")
+        (clipPrompts && typeof clipPrompts === "object") ||
+        (clipPromptsZh && typeof clipPromptsZh === "object")
       ) {
         for (const picker of findTargetNodes(this, "DirectorShotPicker")) {
           picker._directorClipChoicesByTrack = byTrack;
           picker._directorAllClipChoices = allClips;
           if (clipPrompts && typeof clipPrompts === "object") {
             picker._directorClipPrompts = clipPrompts;
+          }
+          if (clipPromptsZh && typeof clipPromptsZh === "object") {
+            picker._directorClipPromptsZh = clipPromptsZh;
           }
           ensurePromptPreviewWidgets(picker, "clip");
           bindTrackFilterSync(picker);

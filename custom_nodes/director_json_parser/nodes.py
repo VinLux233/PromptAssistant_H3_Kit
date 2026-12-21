@@ -21,6 +21,7 @@ try:
         update_manifest_prompt,
         validate_manifest,
     )
+    from .prompt_translator import maybe_translate_prompt_to_en
 except ImportError:  # pragma: no cover
     from manifest_core import (
         apply_prompt_edits,
@@ -33,6 +34,7 @@ except ImportError:  # pragma: no cover
         update_manifest_prompt,
         validate_manifest,
     )
+    from prompt_translator import maybe_translate_prompt_to_en
 
 CATEGORY = "DirectorJSON"
 
@@ -132,9 +134,16 @@ def _build_clip_choices(manifest: dict[str, Any]) -> tuple[list[str], dict[str, 
     return all_choices, by_track
 
 
-def _build_prompt_maps(manifest: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+def _build_prompt_maps(
+    manifest: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
     asset_prompts = {
         str(asset["asset_id"]): str(asset.get("prompt", ""))
+        for asset in list_image_assets(manifest)
+        if "asset_id" in asset
+    }
+    asset_prompts_zh = {
+        str(asset["asset_id"]): str(asset.get("prompt_zh") or "")
         for asset in list_image_assets(manifest)
         if "asset_id" in asset
     }
@@ -143,7 +152,12 @@ def _build_prompt_maps(manifest: dict[str, Any]) -> tuple[dict[str, str], dict[s
         for clip in manifest.get("clips", [])
         if isinstance(clip, dict) and "clip_id" in clip
     }
-    return asset_prompts, clip_prompts
+    clip_prompts_zh = {
+        str(clip["clip_id"]): str(clip.get("prompt_zh") or "")
+        for clip in manifest.get("clips", [])
+        if isinstance(clip, dict) and "clip_id" in clip
+    }
+    return asset_prompts, clip_prompts, asset_prompts_zh, clip_prompts_zh
 
 
 def _build_summary_text(manifest: dict[str, Any]) -> str:
@@ -228,7 +242,7 @@ class DirectorManifestBrowser:
         hardware_tier = str(manifest["hardware_tier"])
         summary_text = _build_summary_text(manifest)
         clip_choices, clip_choices_by_track = _build_clip_choices(manifest)
-        asset_prompts, clip_prompts = _build_prompt_maps(manifest)
+        asset_prompts, clip_prompts, asset_prompts_zh, clip_prompts_zh = _build_prompt_maps(manifest)
         return {
             "ui": {
                 "summary": [summary_text],
@@ -237,6 +251,8 @@ class DirectorManifestBrowser:
                 "clip_choices_by_track": [clip_choices_by_track],
                 "asset_prompts": [asset_prompts],
                 "clip_prompts": [clip_prompts],
+                "asset_prompts_zh": [asset_prompts_zh],
+                "clip_prompts_zh": [clip_prompts_zh],
             },
             "result": (
                 manifest_json,
@@ -275,6 +291,7 @@ class DirectorAssetPicker:
                 "index": ("INT", {"default": 0, "min": 0, "step": 1}),
                 "prompt_override": ("STRING", {"default": "", "multiline": True}),
                 "prompt_append": ("STRING", {"default": "", "multiline": False}),
+                "zh_to_en_mode": (["off", "translate_via_llm"], {"default": "off"}),
                 "save_override_to_manifest": ("BOOLEAN", {"default": False}),
                 "manifest_rel_path": ("STRING", {"default": "project_manifest.json"}),
             },
@@ -288,6 +305,7 @@ class DirectorAssetPicker:
         index: int = 0,
         prompt_override: str = "",
         prompt_append: str = "",
+        zh_to_en_mode: str = "off",
         save_override_to_manifest: bool = False,
         manifest_rel_path: str = "project_manifest.json",
     ) -> _NodeUIResult:
@@ -296,11 +314,14 @@ class DirectorAssetPicker:
         image_assets = list_image_assets(manifest, project_root=root)
         asset = _select_item(image_assets, "asset_id", asset_id, index, "Image asset")
         base_prompt = str(asset.get("prompt", ""))
-        final_prompt = apply_prompt_edits(
+        base_prompt_zh = str(asset.get("prompt_zh") or "")
+        edited_prompt = apply_prompt_edits(
             base_prompt,
             prompt_override=prompt_override,
             prompt_append=prompt_append,
         )
+        translated = maybe_translate_prompt_to_en(edited_prompt, mode=zh_to_en_mode)
+        final_prompt = translated.text
         if save_override_to_manifest and final_prompt != base_prompt and root is not None:
             update_manifest_prompt(
                 root,
@@ -309,11 +330,15 @@ class DirectorAssetPicker:
                 str(asset["asset_id"]),
                 final_prompt,
             )
+        ui_payload: dict[str, Any] = {
+            "base_prompt": [base_prompt],
+            "base_prompt_zh": [base_prompt_zh],
+            "final_prompt": [final_prompt],
+        }
+        if translated.warnings:
+            ui_payload["translation_warnings"] = translated.warnings
         return _NodeUIResult(
-            ui={
-                "base_prompt": [base_prompt],
-                "final_prompt": [final_prompt],
-            },
+            ui=ui_payload,
             result=(
                 str(asset["asset_id"]),
                 final_prompt,
@@ -385,6 +410,7 @@ class DirectorShotPicker:
                 "index": ("INT", {"default": 0, "min": 0, "step": 1}),
                 "prompt_override": ("STRING", {"default": "", "multiline": True}),
                 "prompt_append": ("STRING", {"default": "", "multiline": False}),
+                "zh_to_en_mode": (["off", "translate_via_llm"], {"default": "off"}),
                 "save_override_to_manifest": ("BOOLEAN", {"default": False}),
                 "manifest_rel_path": ("STRING", {"default": "project_manifest.json"}),
             },
@@ -401,6 +427,7 @@ class DirectorShotPicker:
         index: int = 0,
         prompt_override: str = "",
         prompt_append: str = "",
+        zh_to_en_mode: str = "off",
         save_override_to_manifest: bool = False,
         manifest_rel_path: str = "project_manifest.json",
     ) -> _NodeUIResult:
@@ -435,7 +462,9 @@ class DirectorShotPicker:
         total_clips = len(clips)
         columns: list[list[Any]] = [[] for _ in range(len(self.RETURN_TYPES))]
         base_prompts: list[str] = []
+        base_prompts_zh: list[str] = []
         final_prompts: list[str] = []
+        translation_warnings: list[str] = []
 
         for selected in selected_clips:
             referenced_ids = list(selected.get("ref_asset_ids", []))
@@ -480,11 +509,16 @@ class DirectorShotPicker:
 
             last_frame_rel_path = str(selected.get("last_frame_rel_path") or "")
             base_prompt = str(selected["prompt"])
-            final_prompt = apply_prompt_edits(
+            base_prompt_zh = str(selected.get("prompt_zh") or "")
+            edited_prompt = apply_prompt_edits(
                 base_prompt,
                 prompt_override=effective_override,
                 prompt_append=prompt_append,
             )
+            translated = maybe_translate_prompt_to_en(edited_prompt, mode=zh_to_en_mode)
+            final_prompt = translated.text
+            if translated.warnings:
+                translation_warnings.extend(translated.warnings)
             if allow_save and final_prompt != base_prompt:
                 update_manifest_prompt(
                     project_root,
@@ -495,6 +529,7 @@ class DirectorShotPicker:
                 )
 
             base_prompts.append(base_prompt)
+            base_prompts_zh.append(base_prompt_zh)
             final_prompts.append(final_prompt)
 
             row = (
@@ -519,11 +554,15 @@ class DirectorShotPicker:
             for col_idx, val in enumerate(row):
                 columns[col_idx].append(val)
 
+        ui_payload: dict[str, Any] = {
+            "base_prompt": base_prompts,
+            "base_prompt_zh": base_prompts_zh,
+            "final_prompt": final_prompts,
+        }
+        if translation_warnings:
+            ui_payload["translation_warnings"] = translation_warnings
         return _NodeUIResult(
-            ui={
-                "base_prompt": base_prompts,
-                "final_prompt": final_prompts,
-            },
+            ui=ui_payload,
             result=tuple(columns),
         )
 
