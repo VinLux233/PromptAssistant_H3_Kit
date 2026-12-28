@@ -21,7 +21,7 @@ try:
         update_manifest_prompt,
         validate_manifest,
     )
-    from .prompt_translator import maybe_translate_prompt_to_en
+    from .prompt_translator import contains_cjk, maybe_translate_prompt_to_en
 except ImportError:  # pragma: no cover
     from manifest_core import (
         apply_prompt_edits,
@@ -34,7 +34,7 @@ except ImportError:  # pragma: no cover
         update_manifest_prompt,
         validate_manifest,
     )
-    from prompt_translator import maybe_translate_prompt_to_en
+    from prompt_translator import contains_cjk, maybe_translate_prompt_to_en
 
 CATEGORY = "DirectorJSON"
 
@@ -297,6 +297,32 @@ class DirectorAssetPicker:
             },
         }
 
+    @classmethod
+    def IS_CHANGED(
+        cls,
+        manifest_json: str,
+        project_root: str,
+        asset_id: str = "",
+        index: int = 0,
+        prompt_override: str = "",
+        prompt_append: str = "",
+        zh_to_en_mode: str = "off",
+        save_override_to_manifest: bool = False,
+        manifest_rel_path: str = "project_manifest.json",
+    ) -> Any:
+        if zh_to_en_mode == "translate_via_llm" or save_override_to_manifest:
+            return float("nan")
+        return (
+            manifest_json,
+            project_root,
+            asset_id,
+            index,
+            prompt_override,
+            prompt_append,
+            zh_to_en_mode,
+            manifest_rel_path,
+        )
+
     def pick_asset(
         self,
         manifest_json: str,
@@ -315,21 +341,38 @@ class DirectorAssetPicker:
         asset = _select_item(image_assets, "asset_id", asset_id, index, "Image asset")
         base_prompt = str(asset.get("prompt", ""))
         base_prompt_zh = str(asset.get("prompt_zh") or "")
+        effective_base = base_prompt if base_prompt.strip() else base_prompt_zh
         edited_prompt = apply_prompt_edits(
-            base_prompt,
+            effective_base,
             prompt_override=prompt_override,
             prompt_append=prompt_append,
         )
-        translated = maybe_translate_prompt_to_en(edited_prompt, mode=zh_to_en_mode)
+        translated = maybe_translate_prompt_to_en(
+            edited_prompt,
+            mode=zh_to_en_mode,
+            prompt_kind="asset",
+        )
         final_prompt = translated.text
-        if save_override_to_manifest and final_prompt != base_prompt and root is not None:
-            update_manifest_prompt(
-                root,
-                manifest_rel_path,
-                "asset",
-                str(asset["asset_id"]),
-                final_prompt,
-            )
+        if save_override_to_manifest and root is not None:
+            if contains_cjk(final_prompt):
+                if final_prompt != base_prompt_zh:
+                    update_manifest_prompt(
+                        root,
+                        manifest_rel_path,
+                        "asset",
+                        str(asset["asset_id"]),
+                        final_prompt,
+                        field="prompt_zh",
+                    )
+            elif final_prompt != base_prompt:
+                update_manifest_prompt(
+                    root,
+                    manifest_rel_path,
+                    "asset",
+                    str(asset["asset_id"]),
+                    final_prompt,
+                    field="prompt",
+                )
         ui_payload: dict[str, Any] = {
             "base_prompt": [base_prompt],
             "base_prompt_zh": [base_prompt_zh],
@@ -415,6 +458,38 @@ class DirectorShotPicker:
                 "manifest_rel_path": ("STRING", {"default": "project_manifest.json"}),
             },
         }
+
+    @classmethod
+    def IS_CHANGED(
+        cls,
+        manifest_json: str,
+        project_root: str,
+        track_filter: str,
+        render_stage: str,
+        run_mode: str = "ALL_SEQUENTIAL",
+        clip_id: str = "",
+        index: int = 0,
+        prompt_override: str = "",
+        prompt_append: str = "",
+        zh_to_en_mode: str = "off",
+        save_override_to_manifest: bool = False,
+        manifest_rel_path: str = "project_manifest.json",
+    ) -> Any:
+        if zh_to_en_mode == "translate_via_llm" or save_override_to_manifest:
+            return float("nan")
+        return (
+            manifest_json,
+            project_root,
+            track_filter,
+            render_stage,
+            run_mode,
+            clip_id,
+            index,
+            prompt_override,
+            prompt_append,
+            zh_to_en_mode,
+            manifest_rel_path,
+        )
 
     def pick_shot(
         self,
@@ -510,23 +585,40 @@ class DirectorShotPicker:
             last_frame_rel_path = str(selected.get("last_frame_rel_path") or "")
             base_prompt = str(selected["prompt"])
             base_prompt_zh = str(selected.get("prompt_zh") or "")
+            effective_base = base_prompt if base_prompt.strip() else base_prompt_zh
             edited_prompt = apply_prompt_edits(
-                base_prompt,
+                effective_base,
                 prompt_override=effective_override,
                 prompt_append=prompt_append,
             )
-            translated = maybe_translate_prompt_to_en(edited_prompt, mode=zh_to_en_mode)
+            translated = maybe_translate_prompt_to_en(
+                edited_prompt,
+                mode=zh_to_en_mode,
+                prompt_kind="shot_h3_ir",
+            )
             final_prompt = translated.text
             if translated.warnings:
                 translation_warnings.extend(translated.warnings)
-            if allow_save and final_prompt != base_prompt:
-                update_manifest_prompt(
-                    project_root,
-                    manifest_rel_path,
-                    "clip",
-                    str(selected["clip_id"]),
-                    final_prompt,
-                )
+            if allow_save:
+                if contains_cjk(final_prompt):
+                    if final_prompt != base_prompt_zh:
+                        update_manifest_prompt(
+                            project_root,
+                            manifest_rel_path,
+                            "clip",
+                            str(selected["clip_id"]),
+                            final_prompt,
+                            field="prompt_zh",
+                        )
+                elif final_prompt != base_prompt:
+                    update_manifest_prompt(
+                        project_root,
+                        manifest_rel_path,
+                        "clip",
+                        str(selected["clip_id"]),
+                        final_prompt,
+                        field="prompt",
+                    )
 
             base_prompts.append(base_prompt)
             base_prompts_zh.append(base_prompt_zh)

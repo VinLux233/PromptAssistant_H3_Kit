@@ -221,3 +221,197 @@ class TestBilingualComfyNodes:
                 zh_to_en_mode="translate_via_llm",
             )
             assert "Floating blue abstract runes" in out_shot[1][0]
+
+
+class TestV122DualTrackAndSafety:
+    def test_asset_and_shot_h3_ir_use_distinct_system_prompts_and_finite_timeout(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from director_json_parser.prompt_translator import maybe_translate_prompt_to_en
+
+        monkeypatch.setenv("DIRECTOR_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+        monkeypatch.setenv("DIRECTOR_LLM_MODEL", "qwen2.5:7b")
+
+        captured_sys: list[str] = []
+        captured_timeouts: list[float] = []
+
+        def fake_urlopen(req, timeout=None):
+            captured_timeouts.append(timeout)
+            body = json.loads(req.data.decode("utf-8"))
+            captured_sys.append(body["messages"][0]["content"])
+            resp = mock.MagicMock()
+            resp.read.return_value = json.dumps({
+                "choices": [{"message": {"content": "A clean cinematic English asset paragraph."}}]
+            }).encode("utf-8")
+            resp.__enter__.return_value = resp
+            resp.__exit__.return_value = False
+            return resp
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            maybe_translate_prompt_to_en("青瓷茶罐特写", mode="translate_via_llm", prompt_kind="asset")
+            maybe_translate_prompt_to_en("镜头推近茶罐", mode="translate_via_llm", prompt_kind="shot_h3_ir")
+
+        assert len(captured_sys) == 2
+        assert captured_sys[0] != captured_sys[1]
+        assert "integrated_multimodal_description" not in captured_sys[0]
+        assert "integrated_multimodal_description" in captured_sys[1]
+        assert "overall_soundscape" in captured_sys[1]
+        assert "non_diegetic_music" in captured_sys[1]
+        assert all(isinstance(t, (int, float)) and 0 < t <= 60 for t in captured_timeouts)
+
+    def test_shot_h3_ir_preserves_structure_and_falls_back_on_corrupted_output(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from director_json_parser.prompt_translator import maybe_translate_prompt_to_en
+
+        monkeypatch.setenv("DIRECTOR_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+
+        source_zh = (
+            "integrated_multimodal_description: [Shot 1] (S1) prod_tea_can 置于茶台，"
+            '林岚低声说“今天茶汤有点凉”。[Shot 2] (S2) 镜头推近特写。\n'
+            "overall_soundscape: 轻微倒茶水声与木窗风声。\n"
+            "non_diegetic_music: 极简古琴低音铺底。"
+        )
+        valid_h3_en = (
+            "integrated_multimodal_description: [Shot 1] (S1) prod_tea_can rests on the tea table "
+            'as Lin whispers "今天茶汤有点凉". [Shot 2] (S2) The camera pushes into a close-up.\n'
+            "overall_soundscape: Soft pouring tea and gentle wind against wooden shutters.\n"
+            "non_diegetic_music: Minimalist low guqin drone."
+        )
+        corrupted_h3_en = (
+            "A tea canister sits on a wooden table while Lin says the tea is cold today."
+        )
+
+        def _make_resp(content: str):
+            r = mock.MagicMock()
+            r.read.return_value = json.dumps({
+                "choices": [{"message": {"content": content}}]
+            }).encode("utf-8")
+            r.__enter__.return_value = r
+            r.__exit__.return_value = False
+            return r
+
+        with mock.patch("urllib.request.urlopen", return_value=_make_resp(valid_h3_en)):
+            ok_res = maybe_translate_prompt_to_en(
+                source_zh, mode="translate_via_llm", prompt_kind="shot_h3_ir"
+            )
+            assert ok_res.translated is True
+            assert ok_res.warnings == []
+            assert "integrated_multimodal_description:" in ok_res.text
+            assert "overall_soundscape:" in ok_res.text
+            assert "non_diegetic_music:" in ok_res.text
+            assert "[Shot 1]" in ok_res.text and "[Shot 2]" in ok_res.text
+            assert "(S1)" in ok_res.text and "(S2)" in ok_res.text
+            assert "今天茶汤有点凉" in ok_res.text
+
+        with mock.patch("urllib.request.urlopen", return_value=_make_resp(corrupted_h3_en)):
+            bad_res = maybe_translate_prompt_to_en(
+                source_zh, mode="translate_via_llm", prompt_kind="shot_h3_ir"
+            )
+            assert bad_res.translated is False
+            assert bad_res.text == source_zh
+            assert len(bad_res.warnings) >= 1
+
+    def test_error_warnings_redact_api_key_and_bearer_tokens(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from director_json_parser.prompt_translator import maybe_translate_prompt_to_en
+
+        secret_key = "test-secret-key-9876543210"
+        monkeypatch.setenv("DIRECTOR_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+        monkeypatch.setenv("DIRECTOR_LLM_API_KEY", secret_key)
+
+        fake_sk = "sk-" + "FAKEKEY" + "1234567890abcd"
+        leaked_err = OSError(f"HTTP 401 with Authorization: Bearer {secret_key} and {fake_sk}")
+        with mock.patch("urllib.request.urlopen", side_effect=leaked_err):
+            res = maybe_translate_prompt_to_en("测试脱敏", mode="translate_via_llm")
+            assert res.translated is False
+            assert len(res.warnings) >= 1
+            joined = " ".join(res.warnings)
+            assert secret_key not in joined
+            assert fake_sk not in joined
+            assert "[REDACTED]" in joined
+
+    def test_chinese_save_override_writes_prompt_zh_without_clobbering_english_prompt(
+        self, tmp_path: Path
+    ) -> None:
+        pkg = importlib.import_module("director_json_parser")
+        manifest_dst, original = _setup_bilingual_project(tmp_path, with_zh=True)
+        manifest_json = manifest_dst.read_text(encoding="utf-8")
+        orig_asset_en = original["assets"][0]["prompt"]
+        orig_clip_en = original["clips"][1]["prompt"]
+
+        asset_picker = pkg.NODE_CLASS_MAPPINGS["DirectorAssetPicker"]()
+        asset_picker.pick_asset(
+            manifest_json=manifest_json,
+            project_root=str(tmp_path),
+            asset_id="prod_tea_can",
+            prompt_override="修改后的中文青瓷茶罐描述，保留冰裂纹",
+            zh_to_en_mode="off",
+            save_override_to_manifest=True,
+            manifest_rel_path="project_manifest.json",
+        )
+        reloaded = json.loads(manifest_dst.read_text(encoding="utf-8"))
+        assert reloaded["assets"][0]["prompt_zh"] == "修改后的中文青瓷茶罐描述，保留冰裂纹"
+        assert reloaded["assets"][0]["prompt"] == orig_asset_en
+
+        shot_picker = pkg.NODE_CLASS_MAPPINGS["DirectorShotPicker"]()
+        shot_picker.pick_shot(
+            manifest_json=manifest_json,
+            project_root=str(tmp_path),
+            track_filter="Ref2VA",
+            render_stage="previz",
+            run_mode="SINGLE_SHOT",
+            clip_id="SH020_C01",
+            prompt_override="修改后的中文分镜描述，镜头缓慢推近",
+            zh_to_en_mode="off",
+            save_override_to_manifest=True,
+            manifest_rel_path="project_manifest.json",
+        )
+        reloaded2 = json.loads(manifest_dst.read_text(encoding="utf-8"))
+        assert reloaded2["clips"][1]["prompt_zh"] == "修改后的中文分镜描述，镜头缓慢推近"
+        assert reloaded2["clips"][1]["prompt"] == orig_clip_en
+
+    def test_zh_only_manifest_falls_back_to_prompt_zh_and_is_changed_avoids_stale_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pkg = importlib.import_module("director_json_parser")
+        manifest_dst, manifest = _setup_bilingual_project(tmp_path, with_zh=True)
+        manifest["assets"][0]["prompt"] = ""
+        manifest["clips"][1]["prompt"] = ""
+        manifest_dst.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest_json = manifest_dst.read_text(encoding="utf-8")
+
+        asset_cls = pkg.NODE_CLASS_MAPPINGS["DirectorAssetPicker"]
+        shot_cls = pkg.NODE_CLASS_MAPPINGS["DirectorShotPicker"]
+
+        # Pure-Chinese bundle (empty prompt) falls back to prompt_zh
+        out_asset = asset_cls().pick_asset(
+            manifest_json=manifest_json,
+            project_root=str(tmp_path),
+            asset_id="prod_tea_can",
+            zh_to_en_mode="off",
+        )
+        assert out_asset[1] == manifest["assets"][0]["prompt_zh"]
+
+        out_shot = shot_cls().pick_shot(
+            manifest_json=manifest_json,
+            project_root=str(tmp_path),
+            track_filter="Ref2VA",
+            render_stage="previz",
+            run_mode="SINGLE_SHOT",
+            clip_id="SH020_C01",
+            zh_to_en_mode="off",
+        )
+        assert out_shot[1] == [manifest["clips"][1]["prompt_zh"]]
+
+        # IS_CHANGED must exist and distinguish off vs translate_via_llm (and avoid stale cache under translate_via_llm)
+        assert hasattr(asset_cls, "IS_CHANGED")
+        assert hasattr(shot_cls, "IS_CHANGED")
+        sig_off = asset_cls.IS_CHANGED(manifest_json, str(tmp_path), zh_to_en_mode="off")
+        sig_tr1 = asset_cls.IS_CHANGED(manifest_json, str(tmp_path), zh_to_en_mode="translate_via_llm")
+        sig_tr2 = asset_cls.IS_CHANGED(manifest_json, str(tmp_path), zh_to_en_mode="translate_via_llm")
+        assert sig_off != sig_tr1
+        # Under translate_via_llm, NaN (or unique nonce) ensures ComfyUI retries after network recovery
+        assert sig_tr1 != sig_tr2
+

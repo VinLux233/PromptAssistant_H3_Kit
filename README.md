@@ -95,13 +95,23 @@ PromptAssistant_H3_Kit/
 ```
 
 ### 7 个 ComfyUI 自定义节点
-1. `DirectorManifestBrowser`：读取并校验 `project_manifest.json`，支持 `auto_create_dirs` 自动建齐项目目录，并向前端推送资产/分轨镜头下拉列表。
-2. `DirectorAssetPicker`：自动跳过 `type == "voice"`，按 ID 或索引选择视觉资产并输出提示词与相对路径。
+1. `DirectorManifestBrowser`：读取并校验 `project_manifest.json`，支持 `auto_create_dirs` 自动建齐项目目录，并向前端推送资产/分轨镜头下拉列表及 `prompt_zh` 中文预览字典。
+2. `DirectorAssetPicker`：自动跳过 `type == "voice"`，按 ID 或索引选择视觉资产；支持节点内原词预览、一键拉取覆盖、`prompt_append` 追加、`zh_to_en_mode`（默认 `"off"` 纯离线直通）及 `save_override_to_manifest`（修改中文仅写回 `prompt_zh`，绝不破坏原英文 `prompt`）。
 3. `DirectorAssetSaver`：按 `<project_root>/01_assets/_candidates/<asset_id>/<asset_id>_0001.png` 递增落盘，可选同步定版。
-4. `DirectorShotPicker`：支持 `ALL / Ref2VA / FL2VA` 过滤、`previz / final` 阶段切换及原生 `OUTPUT_IS_LIST`（`ALL_SEQUENTIAL` / `SINGLE_SHOT`）逐镜串行执行，并在资产缺失/0 字节时严格阻断。
+4. `DirectorShotPicker`：支持 `ALL / Ref2VA / FL2VA` 过滤、`previz / final` 阶段切换、原生 `OUTPUT_IS_LIST`（`ALL_SEQUENTIAL` / `SINGLE_SHOT`）逐镜串行执行，以及节点内微调与 `zh_to_en_mode`（多镜批跑自动开启防误伤护栏）。
 5. `DirectorLoadRefImage`：直接从项目目录读取 `ref_asset_paths_json` 指向的定版参考图，无需拷贝至 ComfyUI 全局 `input/`。
 6. `DirectorVideoArchive`：从 `VHS_VideoCombine` 输出中优先提取 `-audio.mp4` 并以干净单 `.mp4` 后缀归档至项目目录。
 7. `DirectorRoughCutPreview`：支持 `INPUT_IS_LIST`，严格按 `manifest["clips"]` 原始顺序拼接成片至 `06_export/rough_cut_preview.mp4`。
+
+### 可选节点内中译英配置（默认 `"off"` 纯离线）
+- `DirectorAssetPicker` 与 `DirectorShotPicker` 默认 `zh_to_en_mode = "off"`：**100% 纯离线零网络请求**，直接将中文/英文原词直通给本机 Qwen3 编码器；若清单为「纯中文敏捷包」（`prompt` 为空）则自动回退读取 `prompt_zh`。
+- 如需在节点内将现场修改的中文自动编译为英文，可将 `zh_to_en_mode` 切为 `"translate_via_llm"` 并设置以下环境变量（支持本机 Ollama 或任意 OpenAI 兼容接口；未配置或网络异常时自动脱敏记录警告并温和回退原文，绝不阻断出图）：
+  - `DIRECTOR_LLM_BASE_URL`：接口基地址（如本机 Ollama `http://127.0.0.1:11434/v1`）
+  - `DIRECTOR_LLM_API_KEY`：API 密钥（本机 Ollama 可留空；严禁写入清单或工作流 JSON）
+  - `DIRECTOR_LLM_MODEL`：模型名（默认 `qwen2.5:7b`）
+- **双轨翻译策略**：
+  - `DirectorAssetPicker`（`prompt_kind="asset"`）：编译为单段流畅的电影级英文生图自然段，不含 H3 视频三段标签。
+  - `DirectorShotPicker`（`prompt_kind="shot_h3_ir"`）：严格保留 MiniMax-H3 三段式结构（`integrated_multimodal_description:` / `overall_soundscape:` / `non_diegetic_music:`）、`[Shot N]`、`(S1)/(S2)`、资产 ID 及引号内中文台词原文；若模型输出破坏结构则自动回退原文。
 
 ---
 

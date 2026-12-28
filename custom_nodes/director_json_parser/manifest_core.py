@@ -494,10 +494,14 @@ def update_manifest_prompt(
     item_type: str,
     item_id: str,
     new_prompt: str,
+    *,
+    field: str = "prompt",
 ) -> Path:
-    """Atomically update an asset or clip prompt in project_manifest.json."""
+    """Atomically update an asset or clip prompt ('prompt' or 'prompt_zh') in project_manifest.json."""
     if item_type not in ("asset", "clip"):
         raise ValueError(f"item_type must be 'asset' or 'clip', got {item_type!r}")
+    if field not in ("prompt", "prompt_zh"):
+        raise ValueError(f"field must be 'prompt' or 'prompt_zh', got {field!r}")
 
     manifest_path = resolve_safe_rel_path(project_root, manifest_rel_path)
     manifest = load_manifest(manifest_path)
@@ -517,7 +521,7 @@ def update_manifest_prompt(
     if target_item is None:
         raise ValueError(f"{item_type} with {id_key}={item_id!r} not found in manifest")
 
-    target_item["prompt"] = str(new_prompt)
+    target_item[field] = str(new_prompt)
 
     payload = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     tmp_path: Path | None = None
