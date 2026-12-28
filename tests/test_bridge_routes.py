@@ -165,3 +165,178 @@ class TestBridgePureHelpers:
         assert isinstance(by_type["MiniMaxH3PDDAccApply"]["inputs"]["nfe"], str)
         assert "ref_images.ref_image_1" in by_type["MiniMaxH3ReferenceToVideo"]["inputs"]
         assert by_type["DirectorVideoArchive"]["inputs"]["output_rel_path"] == "04_final_shots/SH01_C01.mp4"
+
+
+class TestDirectorBridgeAppRoutes:
+    def test_options_preflight_returns_204_with_pna_headers(self) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        app = DirectorBridgeApp()
+        resp = app.handle_options(origin="https://prompt-assistant-2yc.pages.dev")
+        assert resp.status == 204
+        assert resp.headers["Access-Control-Allow-Origin"] == "https://prompt-assistant-2yc.pages.dev"
+        assert resp.headers["Access-Control-Allow-Private-Network"] == "true"
+
+    def test_ping_returns_bridge_version_and_engines(self) -> None:
+        from director_json_parser.bridge_routes import BRIDGE_VERSION, DirectorBridgeApp
+
+        app = DirectorBridgeApp(
+            get_queue_summary=lambda: {"queue_running": 1, "queue_pending": 2}
+        )
+        resp = app.handle_ping(origin="https://prompt-assistant-2yc.pages.dev")
+        assert resp.status == 200
+        assert resp.headers["Access-Control-Allow-Private-Network"] == "true"
+        data = json.loads(resp.body.decode("utf-8"))
+        assert data["ok"] is True
+        assert data["version"] == BRIDGE_VERSION
+        assert "M_A" in data["engines"]
+        assert "Ref2VA" in data["engines"]
+        assert data["queue_running"] == 1
+        assert data["queue_pending"] == 2
+
+    def test_scan_project_and_approve_asset_endpoints(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        cand = tmp_path / "01_assets" / "_candidates" / "prop_cup" / "prop_cup_0001.png"
+        cand.parent.mkdir(parents=True)
+        cand.write_bytes(b"\x89PNG\r\n\x1a\nCUP")
+
+        app = DirectorBridgeApp()
+        scan_resp = app.handle_scan_project({"project_root": str(tmp_path)}, origin="https://example.com")
+        assert scan_resp.status == 200
+        scan_data = json.loads(scan_resp.body.decode("utf-8"))
+        assert scan_data["assets"]["prop_cup"]["candidates"] == [
+            "01_assets/_candidates/prop_cup/prop_cup_0001.png"
+        ]
+
+        approve_resp = app.handle_approve_asset(
+            {
+                "project_root": str(tmp_path),
+                "asset_id": "prop_cup",
+                "candidate_rel_path": "01_assets/_candidates/prop_cup/prop_cup_0001.png",
+            },
+            origin="https://example.com",
+        )
+        assert approve_resp.status == 200
+        approve_data = json.loads(approve_resp.body.decode("utf-8"))
+        assert approve_data["approved_rel_path"] == "01_assets/prop_cup.png"
+        assert (tmp_path / "01_assets" / "prop_cup.png").is_file()
+
+        bad_resp = app.handle_approve_asset(
+            {
+                "project_root": str(tmp_path),
+                "asset_id": "prop_cup",
+                "candidate_rel_path": "../escape.png",
+            },
+            origin="https://example.com",
+        )
+        assert bad_resp.status == 400
+
+    def test_generate_asset_and_clip_submit_prompt_and_poll_job(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        submitted: list[dict] = []
+
+        def fake_submit(graph: dict) -> str:
+            submitted.append(graph)
+            return f"pid-{len(submitted)}"
+
+        def fake_status(prompt_id: str) -> dict:
+            return {"status": "done", "prompt_id": prompt_id, "error": None}
+
+        app = DirectorBridgeApp(submit_prompt=fake_submit, get_prompt_status=fake_status)
+
+        asset_resp = app.handle_generate_asset(
+            {
+                "project_root": str(tmp_path),
+                "asset_id": "hero_char",
+                "prompt": "Full body turnaround sheet",
+                "width": 1280,
+                "height": 720,
+                "seed": 42,
+            },
+            origin="https://example.com",
+        )
+        assert asset_resp.status == 200
+        asset_data = json.loads(asset_resp.body.decode("utf-8"))
+        assert asset_data["prompt_id"] == "pid-1"
+
+        # Missing ref_rel_paths for clip -> 400
+        bad_clip_resp = app.handle_generate_clip(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C01",
+                "prompt": "Slow pan",
+                "width": 1152,
+                "height": 640,
+                "frames": 124,
+                "seed": 42,
+                "ref_rel_paths": [],
+            },
+            origin="https://example.com",
+        )
+        assert bad_clip_resp.status == 400
+
+        # Valid clip with existing ref image -> 200
+        ref_file = tmp_path / "01_assets" / "hero_char.png"
+        ref_file.parent.mkdir(parents=True, exist_ok=True)
+        ref_file.write_bytes(b"\x89PNG\r\n\x1a\nHERO")
+
+        clip_resp = app.handle_generate_clip(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C01",
+                "prompt": "Slow pan",
+                "width": 1152,
+                "height": 640,
+                "frames": 124,
+                "seed": 42,
+                "ref_rel_paths": ["01_assets/hero_char.png"],
+                "render_stage": "previz",
+            },
+            origin="https://example.com",
+        )
+        assert clip_resp.status == 200
+        clip_data = json.loads(clip_resp.body.decode("utf-8"))
+        assert clip_data["prompt_id"] == "pid-2"
+        assert clip_data["expected_output_rel_path"] == "03_previz/SH01_C01.mp4"
+
+        # Poll job status
+        job_resp = app.handle_job_status("pid-2", origin="https://example.com")
+        assert job_resp.status == 200
+        job_data = json.loads(job_resp.body.decode("utf-8"))
+        assert job_data["status"] == "done"
+        assert job_data["output_rel_path"] == "03_previz/SH01_C01.mp4"
+
+    def test_media_endpoint_serves_file_range_and_blocks_traversal(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        mp4 = tmp_path / "03_previz" / "SH01_C01.mp4"
+        mp4.parent.mkdir(parents=True)
+        mp4.write_bytes(b"0123456789ABCDEF")
+
+        app = DirectorBridgeApp()
+
+        full_resp = app.handle_media(str(tmp_path), "03_previz/SH01_C01.mp4", origin="https://example.com")
+        assert full_resp.status == 200
+        assert full_resp.body == b"0123456789ABCDEF"
+        assert full_resp.headers["Accept-Ranges"] == "bytes"
+
+        range_resp = app.handle_media(
+            str(tmp_path),
+            "03_previz/SH01_C01.mp4",
+            origin="https://example.com",
+            range_header="bytes=2-5",
+        )
+        assert range_resp.status == 206
+        assert range_resp.body == b"2345"
+        assert range_resp.headers["Content-Range"] == "bytes 2-5/16"
+
+        trav_resp = app.handle_media(str(tmp_path), "../secret.txt", origin="https://example.com")
+        assert trav_resp.status == 400
+
+    def test_register_bridge_routes_noops_safely_when_server_missing(self) -> None:
+        from director_json_parser.bridge_routes import register_bridge_routes
+
+        assert register_bridge_routes(prompt_server=None) is False
+

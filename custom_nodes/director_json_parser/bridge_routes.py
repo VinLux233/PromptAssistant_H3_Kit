@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import mimetypes
 import os
+import random
 import re
 import shutil
 import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .manifest_core import ensure_project_dirs, resolve_safe_rel_path
 
@@ -441,3 +447,480 @@ def build_ref2va_clip_prompt_graph(
         ref2va_inputs[f"ref_images.ref_image_{idx + 1}"] = [node_id, 0]
 
     return graph
+
+
+@dataclass
+class BridgeResponse:
+    status: int
+    headers: dict[str, str]
+    body: bytes
+    content_type: str = "application/json"
+
+
+def _json_response(
+    payload: dict[str, Any],
+    *,
+    status: int = 200,
+    origin: str | None = None,
+) -> BridgeResponse:
+    headers = build_cors_headers(origin)
+    return BridgeResponse(
+        status=status,
+        headers=headers,
+        body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        content_type="application/json",
+    )
+
+
+def _guess_mime_type(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext == ".png":
+        return "image/png"
+    if ext in (".jpg", ".jpeg"):
+        return "image/jpeg"
+    if ext == ".webp":
+        return "image/webp"
+    if ext == ".mp4":
+        return "video/mp4"
+    if ext == ".webm":
+        return "video/webm"
+    if ext == ".wav":
+        return "audio/wav"
+    if ext == ".mp3":
+        return "audio/mpeg"
+    guessed, _ = mimetypes.guess_type(str(path))
+    return guessed or "application/octet-stream"
+
+
+class DirectorBridgeApp:
+    def __init__(
+        self,
+        *,
+        submit_prompt: Callable[[dict[str, Any]], str] | None = None,
+        get_prompt_status: Callable[[str], dict[str, Any]] | None = None,
+        get_queue_summary: Callable[[], dict[str, int]] | None = None,
+    ) -> None:
+        self._submit_prompt = submit_prompt
+        self._get_prompt_status = get_prompt_status
+        self._get_queue_summary = get_queue_summary
+        self._job_meta: dict[str, dict[str, Any]] = {}
+
+    def handle_options(self, *, origin: str | None = None) -> BridgeResponse:
+        return BridgeResponse(
+            status=204,
+            headers=build_cors_headers(origin),
+            body=b"",
+            content_type="text/plain",
+        )
+
+    def handle_ping(self, *, origin: str | None = None) -> BridgeResponse:
+        queue_info = {"queue_running": 0, "queue_pending": 0}
+        if self._get_queue_summary is not None:
+            try:
+                queue_info.update(self._get_queue_summary())
+            except Exception:
+                pass
+        return _json_response(
+            {
+                "ok": True,
+                "version": BRIDGE_VERSION,
+                "engines": ["M_A", "Ref2VA"],
+                "queue_running": int(queue_info.get("queue_running", 0)),
+                "queue_pending": int(queue_info.get("queue_pending", 0)),
+            },
+            status=200,
+            origin=origin,
+        )
+
+    def handle_scan_project(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            project_root = payload.get("project_root", "")
+            result = scan_project_media(project_root)
+            return _json_response({"ok": True, **result}, status=200, origin=origin)
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_approve_asset(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            approved_rel = approve_asset_candidate(
+                payload.get("project_root", ""),
+                str(payload.get("asset_id", "")),
+                str(payload.get("candidate_rel_path", "")),
+            )
+            return _json_response(
+                {"ok": True, "approved_rel_path": approved_rel},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_generate_asset(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        if self._submit_prompt is None:
+            return _json_response(
+                {"ok": False, "error": "ComfyUI prompt submission backend is not connected"},
+                status=503,
+                origin=origin,
+            )
+        try:
+            seed = payload.get("seed")
+            seed_int = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
+            asset_id = str(payload.get("asset_id", ""))
+            auto_approve = bool(payload.get("auto_approve", False))
+            graph = build_ma_asset_prompt_graph(
+                project_root=str(payload.get("project_root", "")),
+                asset_id=asset_id,
+                prompt=str(payload.get("prompt", "")),
+                width=int(payload.get("width", 1280)),
+                height=int(payload.get("height", 720)),
+                seed=seed_int,
+                ref_rel_paths=payload.get("ref_rel_paths") or [],
+                auto_approve=auto_approve,
+            )
+            prompt_id = self._submit_prompt(graph)
+            expected_rel = f"01_assets/{asset_id}.png" if auto_approve else f"01_assets/_candidates/{asset_id}"
+            self._job_meta[prompt_id] = {
+                "kind": "asset",
+                "asset_id": asset_id,
+                "project_root": str(payload.get("project_root", "")),
+                "output_rel_path": expected_rel,
+            }
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "seed": seed_int,
+                    "expected_output_rel_path": expected_rel,
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_generate_clip(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        if self._submit_prompt is None:
+            return _json_response(
+                {"ok": False, "error": "ComfyUI prompt submission backend is not connected"},
+                status=503,
+                origin=origin,
+            )
+        try:
+            seed = payload.get("seed")
+            seed_int = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
+            clip_id = str(payload.get("clip_id", ""))
+            render_stage = str(payload.get("render_stage", "previz"))
+            graph = build_ref2va_clip_prompt_graph(
+                project_root=str(payload.get("project_root", "")),
+                clip_id=clip_id,
+                prompt=str(payload.get("prompt", "")),
+                width=int(payload.get("width", 1152)),
+                height=int(payload.get("height", 640)),
+                frames=int(payload.get("frames", 124)),
+                seed=seed_int,
+                ref_rel_paths=payload.get("ref_rel_paths") or [],
+                voice_rel_path=payload.get("voice_rel_path") or None,
+                render_stage=render_stage,
+            )
+            prompt_id = self._submit_prompt(graph)
+            stage_dir = "03_previz" if render_stage == "previz" else "04_final_shots"
+            expected_rel = f"{stage_dir}/{clip_id}.mp4"
+            self._job_meta[prompt_id] = {
+                "kind": "clip",
+                "clip_id": clip_id,
+                "project_root": str(payload.get("project_root", "")),
+                "output_rel_path": expected_rel,
+            }
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "seed": seed_int,
+                    "expected_output_rel_path": expected_rel,
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_job_status(
+        self,
+        prompt_id: str,
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        if not prompt_id or not prompt_id.strip():
+            return _json_response({"ok": False, "error": "prompt_id is required"}, status=400, origin=origin)
+        meta = self._job_meta.get(prompt_id, {})
+        if self._get_prompt_status is None:
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "status": "unknown",
+                    "output_rel_path": meta.get("output_rel_path"),
+                    "error": None,
+                },
+                status=200,
+                origin=origin,
+            )
+        try:
+            info = self._get_prompt_status(prompt_id)
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "status": info.get("status", "unknown"),
+                    "output_rel_path": info.get("output_rel_path") or meta.get("output_rel_path"),
+                    "error": info.get("error"),
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=500, origin=origin)
+
+    def handle_media(
+        self,
+        project_root: str,
+        rel_path: str,
+        *,
+        origin: str | None = None,
+        range_header: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            root = _validate_project_root(project_root)
+            target = resolve_safe_rel_path(root, rel_path)
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+        if not target.is_file():
+            return _json_response({"ok": False, "error": f"File not found: {rel_path}"}, status=404, origin=origin)
+
+        file_size = target.stat().st_size
+        mime_type = _guess_mime_type(target)
+        headers = build_cors_headers(origin)
+        headers["Accept-Ranges"] = "bytes"
+        headers["Cache-Control"] = "no-store"
+
+        if range_header and range_header.startswith("bytes="):
+            spec = range_header[len("bytes=") :].split(",")[0].strip()
+            parts = spec.split("-", 1)
+            try:
+                start = int(parts[0]) if parts[0] else 0
+                end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+            except ValueError:
+                return _json_response({"ok": False, "error": "Invalid Range header"}, status=416, origin=origin)
+            start = max(0, start)
+            end = min(file_size - 1, end)
+            if start > end or start >= file_size:
+                return _json_response({"ok": False, "error": "Range not satisfiable"}, status=416, origin=origin)
+            length = end - start + 1
+            with target.open("rb") as fh:
+                fh.seek(start)
+                chunk = fh.read(length)
+            headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+            headers["Content-Length"] = str(length)
+            return BridgeResponse(status=206, headers=headers, body=chunk, content_type=mime_type)
+
+        data = target.read_bytes()
+        headers["Content-Length"] = str(len(data))
+        return BridgeResponse(status=200, headers=headers, body=data, content_type=mime_type)
+
+
+def _loopback_base_url(prompt_server: Any) -> str:
+    port = getattr(prompt_server, "port", 8188) or 8188
+    return f"http://127.0.0.1:{port}"
+
+
+def _make_comfy_backends(prompt_server: Any) -> tuple[
+    Callable[[dict[str, Any]], str],
+    Callable[[str], dict[str, Any]],
+    Callable[[], dict[str, int]],
+]:
+    base_url = _loopback_base_url(prompt_server)
+
+    def submit_prompt(graph: dict[str, Any]) -> str:
+        body = json.dumps({"prompt": graph, "client_id": "director_bridge"}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/prompt",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"ComfyUI rejected prompt ({exc.code}): {detail}") from exc
+        prompt_id = data.get("prompt_id")
+        if not prompt_id:
+            raise RuntimeError(f"ComfyUI /prompt did not return prompt_id: {data}")
+        return str(prompt_id)
+
+    def get_queue_summary() -> dict[str, int]:
+        try:
+            running, pending = prompt_server.prompt_queue.get_current_queue()
+            return {"queue_running": len(running), "queue_pending": len(pending)}
+        except Exception:
+            return {"queue_running": 0, "queue_pending": 0}
+
+    def get_prompt_status(prompt_id: str) -> dict[str, Any]:
+        try:
+            running, pending = prompt_server.prompt_queue.get_current_queue()
+            for item in running:
+                if len(item) > 1 and str(item[1]) == prompt_id:
+                    return {"status": "running", "error": None}
+            for item in pending:
+                if len(item) > 1 and str(item[1]) == prompt_id:
+                    return {"status": "queued", "error": None}
+        except Exception:
+            pass
+
+        try:
+            history = prompt_server.prompt_queue.get_history(prompt_id=prompt_id)
+            if prompt_id in history:
+                entry = history[prompt_id]
+                status_obj = entry.get("status", {}) if isinstance(entry, dict) else {}
+                status_str = status_obj.get("status_str", "")
+                if status_str == "error":
+                    return {"status": "error", "error": str(status_obj.get("messages", "Execution error"))}
+                return {"status": "done", "error": None}
+        except Exception:
+            pass
+        return {"status": "unknown", "error": None}
+
+    return submit_prompt, get_prompt_status, get_queue_summary
+
+
+_REGISTERED = False
+
+
+def register_bridge_routes(prompt_server: Any = None) -> bool:
+    """Register /director_bridge/* HTTP routes on a live ComfyUI PromptServer.
+
+    Returns False cleanly when ComfyUI server or aiohttp is unavailable (offline/test mode).
+    """
+    global _REGISTERED
+    if _REGISTERED:
+        return True
+
+    if prompt_server is None:
+        try:
+            from server import PromptServer  # type: ignore
+
+            prompt_server = getattr(PromptServer, "instance", None)
+        except Exception:
+            return False
+
+    if prompt_server is None or not hasattr(prompt_server, "routes"):
+        return False
+
+    try:
+        from aiohttp import web  # type: ignore
+    except Exception:
+        return False
+
+    submit_prompt, get_prompt_status, get_queue_summary = _make_comfy_backends(prompt_server)
+    bridge = DirectorBridgeApp(
+        submit_prompt=submit_prompt,
+        get_prompt_status=get_prompt_status,
+        get_queue_summary=get_queue_summary,
+    )
+
+    def _to_web(resp: BridgeResponse) -> Any:
+        return web.Response(
+            status=resp.status,
+            headers=resp.headers,
+            body=resp.body,
+            content_type=resp.content_type,
+        )
+
+    routes = prompt_server.routes
+
+    @routes.options("/director_bridge/{tail:.*}")
+    async def _bridge_options(request: Any) -> Any:
+        return _to_web(bridge.handle_options(origin=request.headers.get("Origin")))
+
+    @routes.get("/director_bridge/ping")
+    async def _bridge_ping(request: Any) -> Any:
+        return _to_web(bridge.handle_ping(origin=request.headers.get("Origin")))
+
+    @routes.post("/director_bridge/scan_project")
+    async def _bridge_scan(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_scan_project, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/approve_asset")
+    async def _bridge_approve(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_approve_asset, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/generate_asset")
+    async def _bridge_gen_asset(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_generate_asset, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/generate_clip")
+    async def _bridge_gen_clip(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_generate_clip, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.get("/director_bridge/job/{prompt_id}")
+    async def _bridge_job(request: Any) -> Any:
+        prompt_id = request.match_info.get("prompt_id", "")
+        resp = await asyncio.to_thread(
+            bridge.handle_job_status, prompt_id, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.get("/director_bridge/media")
+    async def _bridge_media(request: Any) -> Any:
+        project_root = request.query.get("project_root", "")
+        rel_path = request.query.get("rel_path", "")
+        resp = await asyncio.to_thread(
+            bridge.handle_media,
+            project_root,
+            rel_path,
+            origin=request.headers.get("Origin"),
+            range_header=request.headers.get("Range"),
+        )
+        return _to_web(resp)
+
+    _REGISTERED = True
+    return True
+

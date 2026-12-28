@@ -30,6 +30,14 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 
 WEB_DIRECTORY = "./web"
 
+try:
+    from .bridge_routes import register_bridge_routes as _register_bridge_routes
+
+    _register_bridge_routes()
+except Exception:
+    # Offline / pure-Python unit test environments do not have ComfyUI PromptServer.
+    pass
+
 __all__ = [
     "NODE_CLASS_MAPPINGS",
     "NODE_DISPLAY_NAME_MAPPINGS",
