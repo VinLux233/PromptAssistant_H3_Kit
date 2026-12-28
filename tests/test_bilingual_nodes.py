@@ -415,3 +415,81 @@ class TestV122DualTrackAndSafety:
         # Under translate_via_llm, NaN (or unique nonce) ensures ComfyUI retries after network recovery
         assert sig_tr1 != sig_tr2
 
+    def test_prompt_source_zh_first_and_translate_via_llm_source_selection(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pkg = importlib.import_module("director_json_parser")
+        manifest_dst, original = _setup_bilingual_project(tmp_path, with_zh=True)
+        orig_asset_en = original["assets"][0]["prompt"]
+
+        asset_cls = pkg.NODE_CLASS_MAPPINGS["DirectorAssetPicker"]
+        shot_cls = pkg.NODE_CLASS_MAPPINGS["DirectorShotPicker"]
+        assert "prompt_source" in asset_cls.INPUT_TYPES()["optional"]
+        assert "prompt_source" in shot_cls.INPUT_TYPES()["optional"]
+
+        # 1. Save new Chinese to prompt_zh while keeping original English prompt intact
+        save_out = asset_cls().pick_asset(
+            manifest_json=manifest_dst.read_text(encoding="utf-8"),
+            project_root=str(tmp_path),
+            asset_id="prod_tea_can",
+            prompt_override="全新中文青瓷茶罐，带柔和琥珀晨光",
+            zh_to_en_mode="off",
+            save_override_to_manifest=True,
+            manifest_rel_path="project_manifest.json",
+        )
+        assert "sync_notice" in save_out["ui"]
+        updated_manifest_json = manifest_dst.read_text(encoding="utf-8")
+
+        # 2. Clear prompt_override:
+        #    - en_first + off -> original English prompt
+        out_en = asset_cls().pick_asset(
+            manifest_json=updated_manifest_json,
+            project_root=str(tmp_path),
+            asset_id="prod_tea_can",
+            prompt_source="en_first",
+            zh_to_en_mode="off",
+        )
+        assert out_en[1] == orig_asset_en
+
+        #    - zh_first + off -> newly saved prompt_zh
+        out_zh = asset_cls().pick_asset(
+            manifest_json=updated_manifest_json,
+            project_root=str(tmp_path),
+            asset_id="prod_tea_can",
+            prompt_source="zh_first",
+            zh_to_en_mode="off",
+        )
+        assert out_zh[1] == "全新中文青瓷茶罐，带柔和琥珀晨光"
+
+        #    - en_first + translate_via_llm -> translates newly saved prompt_zh (NOT old English)
+        monkeypatch.setenv("DIRECTOR_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+        captured_user_prompts: list[str] = []
+
+        def fake_urlopen(req, timeout=None):
+            body = json.loads(req.data.decode("utf-8"))
+            captured_user_prompts.append(body["messages"][1]["content"])
+            resp = mock.MagicMock()
+            resp.read.return_value = json.dumps({
+                "choices": [{"message": {"content": "A brand-new celadon tea canister bathed in warm amber morning light."}}]
+            }).encode("utf-8")
+            resp.__enter__.return_value = resp
+            resp.__exit__.return_value = False
+            return resp
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            out_tr = asset_cls().pick_asset(
+                manifest_json=updated_manifest_json,
+                project_root=str(tmp_path),
+                asset_id="prod_tea_can",
+                prompt_source="en_first",
+                zh_to_en_mode="translate_via_llm",
+            )
+            assert "warm amber morning light" in out_tr[1]
+            assert captured_user_prompts == ["全新中文青瓷茶罐，带柔和琥珀晨光"]
+
+        # 3. IS_CHANGED distinguishes en_first vs zh_first
+        sig_en = asset_cls.IS_CHANGED(updated_manifest_json, str(tmp_path), prompt_source="en_first")
+        sig_zh = asset_cls.IS_CHANGED(updated_manifest_json, str(tmp_path), prompt_source="zh_first")
+        assert sig_en != sig_zh
+
+

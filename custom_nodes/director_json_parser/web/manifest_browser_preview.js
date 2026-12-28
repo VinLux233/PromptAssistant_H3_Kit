@@ -278,10 +278,15 @@ app.registerExtension({
           Array.isArray(message?.base_prompt_zh) && message.base_prompt_zh.length > 0
             ? String(message.base_prompt_zh[0] || "").trim()
             : "";
-        if (previewWidget && (enText || zhText)) {
+        const noticeText =
+          Array.isArray(message?.sync_notice) && message.sync_notice.length > 0
+            ? `⚠ ${String(message.sync_notice[0] || "").trim()}`
+            : "";
+        if (previewWidget && (enText || zhText || noticeText)) {
           this._directorCurrentBasePrompt = enText;
           this._directorCurrentPullPrompt = zhText || enText;
-          previewWidget.value = formatBilingualPreview(zhText, enText);
+          const body = formatBilingualPreview(zhText, enText);
+          previewWidget.value = noticeText ? `${noticeText}\n\n${body}` : body;
           this.setSize?.(this.computeSize());
           this.setDirtyCanvas?.(true, true);
         }

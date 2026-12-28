@@ -160,6 +160,22 @@ def _build_prompt_maps(
     return asset_prompts, clip_prompts, asset_prompts_zh, clip_prompts_zh
 
 
+def _select_effective_base_prompt(
+    base_prompt: str,
+    base_prompt_zh: str,
+    *,
+    prompt_source: str = "en_first",
+    zh_to_en_mode: str = "off",
+) -> str:
+    en = base_prompt.strip()
+    zh = base_prompt_zh.strip()
+    if prompt_source == "zh_first":
+        return base_prompt_zh if zh else base_prompt
+    if zh_to_en_mode == "translate_via_llm" and zh:
+        return base_prompt_zh
+    return base_prompt if en else base_prompt_zh
+
+
 def _build_summary_text(manifest: dict[str, Any]) -> str:
     assets = manifest.get("assets", [])
     clips = manifest.get("clips", [])
@@ -291,6 +307,7 @@ class DirectorAssetPicker:
                 "index": ("INT", {"default": 0, "min": 0, "step": 1}),
                 "prompt_override": ("STRING", {"default": "", "multiline": True}),
                 "prompt_append": ("STRING", {"default": "", "multiline": False}),
+                "prompt_source": (["en_first", "zh_first"], {"default": "en_first"}),
                 "zh_to_en_mode": (["off", "translate_via_llm"], {"default": "off"}),
                 "save_override_to_manifest": ("BOOLEAN", {"default": False}),
                 "manifest_rel_path": ("STRING", {"default": "project_manifest.json"}),
@@ -306,6 +323,7 @@ class DirectorAssetPicker:
         index: int = 0,
         prompt_override: str = "",
         prompt_append: str = "",
+        prompt_source: str = "en_first",
         zh_to_en_mode: str = "off",
         save_override_to_manifest: bool = False,
         manifest_rel_path: str = "project_manifest.json",
@@ -319,6 +337,7 @@ class DirectorAssetPicker:
             index,
             prompt_override,
             prompt_append,
+            prompt_source,
             zh_to_en_mode,
             manifest_rel_path,
         )
@@ -331,6 +350,7 @@ class DirectorAssetPicker:
         index: int = 0,
         prompt_override: str = "",
         prompt_append: str = "",
+        prompt_source: str = "en_first",
         zh_to_en_mode: str = "off",
         save_override_to_manifest: bool = False,
         manifest_rel_path: str = "project_manifest.json",
@@ -341,7 +361,12 @@ class DirectorAssetPicker:
         asset = _select_item(image_assets, "asset_id", asset_id, index, "Image asset")
         base_prompt = str(asset.get("prompt", ""))
         base_prompt_zh = str(asset.get("prompt_zh") or "")
-        effective_base = base_prompt if base_prompt.strip() else base_prompt_zh
+        effective_base = _select_effective_base_prompt(
+            base_prompt,
+            base_prompt_zh,
+            prompt_source=prompt_source,
+            zh_to_en_mode=zh_to_en_mode,
+        )
         edited_prompt = apply_prompt_edits(
             effective_base,
             prompt_override=prompt_override,
@@ -353,6 +378,7 @@ class DirectorAssetPicker:
             prompt_kind="asset",
         )
         final_prompt = translated.text
+        sync_notices: list[str] = []
         if save_override_to_manifest and root is not None:
             if contains_cjk(final_prompt):
                 if final_prompt != base_prompt_zh:
@@ -364,6 +390,11 @@ class DirectorAssetPicker:
                         final_prompt,
                         field="prompt_zh",
                     )
+                    base_prompt_zh = final_prompt
+                    if base_prompt.strip():
+                        sync_notices.append(
+                            "已保存中文 prompt_zh（原英文 prompt 已保留）；清空覆盖框后如需生效请切 prompt_source='zh_first' 或开启 translate_via_llm"
+                        )
             elif final_prompt != base_prompt:
                 update_manifest_prompt(
                     root,
@@ -380,6 +411,8 @@ class DirectorAssetPicker:
         }
         if translated.warnings:
             ui_payload["translation_warnings"] = translated.warnings
+        if sync_notices:
+            ui_payload["sync_notice"] = sync_notices
         return _NodeUIResult(
             ui=ui_payload,
             result=(
@@ -453,6 +486,7 @@ class DirectorShotPicker:
                 "index": ("INT", {"default": 0, "min": 0, "step": 1}),
                 "prompt_override": ("STRING", {"default": "", "multiline": True}),
                 "prompt_append": ("STRING", {"default": "", "multiline": False}),
+                "prompt_source": (["en_first", "zh_first"], {"default": "en_first"}),
                 "zh_to_en_mode": (["off", "translate_via_llm"], {"default": "off"}),
                 "save_override_to_manifest": ("BOOLEAN", {"default": False}),
                 "manifest_rel_path": ("STRING", {"default": "project_manifest.json"}),
@@ -471,6 +505,7 @@ class DirectorShotPicker:
         index: int = 0,
         prompt_override: str = "",
         prompt_append: str = "",
+        prompt_source: str = "en_first",
         zh_to_en_mode: str = "off",
         save_override_to_manifest: bool = False,
         manifest_rel_path: str = "project_manifest.json",
@@ -487,6 +522,7 @@ class DirectorShotPicker:
             index,
             prompt_override,
             prompt_append,
+            prompt_source,
             zh_to_en_mode,
             manifest_rel_path,
         )
@@ -502,6 +538,7 @@ class DirectorShotPicker:
         index: int = 0,
         prompt_override: str = "",
         prompt_append: str = "",
+        prompt_source: str = "en_first",
         zh_to_en_mode: str = "off",
         save_override_to_manifest: bool = False,
         manifest_rel_path: str = "project_manifest.json",
@@ -540,6 +577,7 @@ class DirectorShotPicker:
         base_prompts_zh: list[str] = []
         final_prompts: list[str] = []
         translation_warnings: list[str] = []
+        sync_notices: list[str] = []
 
         for selected in selected_clips:
             referenced_ids = list(selected.get("ref_asset_ids", []))
@@ -585,7 +623,12 @@ class DirectorShotPicker:
             last_frame_rel_path = str(selected.get("last_frame_rel_path") or "")
             base_prompt = str(selected["prompt"])
             base_prompt_zh = str(selected.get("prompt_zh") or "")
-            effective_base = base_prompt if base_prompt.strip() else base_prompt_zh
+            effective_base = _select_effective_base_prompt(
+                base_prompt,
+                base_prompt_zh,
+                prompt_source=prompt_source,
+                zh_to_en_mode=zh_to_en_mode,
+            )
             edited_prompt = apply_prompt_edits(
                 effective_base,
                 prompt_override=effective_override,
@@ -610,6 +653,11 @@ class DirectorShotPicker:
                             final_prompt,
                             field="prompt_zh",
                         )
+                        base_prompt_zh = final_prompt
+                        if base_prompt.strip():
+                            sync_notices.append(
+                                "已保存中文 prompt_zh（原英文 prompt 已保留）；清空覆盖框后如需生效请切 prompt_source='zh_first' 或开启 translate_via_llm"
+                            )
                 elif final_prompt != base_prompt:
                     update_manifest_prompt(
                         project_root,
@@ -653,6 +701,8 @@ class DirectorShotPicker:
         }
         if translation_warnings:
             ui_payload["translation_warnings"] = translation_warnings
+        if sync_notices:
+            ui_payload["sync_notice"] = sync_notices
         return _NodeUIResult(
             ui=ui_payload,
             result=tuple(columns),
