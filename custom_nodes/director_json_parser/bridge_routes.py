@@ -8,6 +8,7 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -1221,27 +1222,28 @@ def pick_directory_native(
     initial_dir: str = "",
     title: str = "选择工程目录",
 ) -> str:
-    """Open the native OS folder picker dialog and return the selected path (or '' if cancelled)."""
-    import tkinter as tk
-    from tkinter import filedialog
-
-    root = tk.Tk()
-    try:
-        root.withdraw()
-        try:
-            root.attributes("-topmost", True)
-        except Exception:
-            pass
-        kwargs: dict[str, Any] = {"title": title}
-        if initial_dir and Path(initial_dir).is_dir():
-            kwargs["initialdir"] = str(Path(initial_dir).resolve())
-        selected = filedialog.askdirectory(**kwargs)
-        return str(Path(selected)) if selected else ""
-    finally:
-        try:
-            root.destroy()
-        except Exception:
-            pass
+    """Open the native OS folder picker dialog in an isolated subprocess (main-thread safe for Tk)."""
+    init_arg = str(Path(initial_dir).resolve()) if initial_dir and Path(initial_dir).is_dir() else ""
+    script = (
+        "import sys, tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); "
+        "r.attributes('-topmost', True); "
+        "kw = {'title': sys.argv[1]}; "
+        "sys.argv[2] and kw.update({'initialdir': sys.argv[2]}); "
+        "p = filedialog.askdirectory(**kw); "
+        "r.destroy(); "
+        "print(p or '', end='')"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script, title, init_arg],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Folder picker failed: {(proc.stderr or '').strip()[:200]}")
+    selected = (proc.stdout or "").strip()
+    return str(Path(selected)) if selected else ""
 
 
 def _make_comfy_backends(prompt_server: Any) -> tuple[
