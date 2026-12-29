@@ -1,6 +1,7 @@
 from .nodes import (
     DirectorAssetPicker,
     DirectorAssetSaver,
+    DirectorLoadRefAudio,
     DirectorLoadRefImage,
     DirectorManifestBrowser,
     DirectorRoughCutPreview,
@@ -14,6 +15,7 @@ NODE_CLASS_MAPPINGS = {
     "DirectorShotPicker": DirectorShotPicker,
     "DirectorAssetSaver": DirectorAssetSaver,
     "DirectorLoadRefImage": DirectorLoadRefImage,
+    "DirectorLoadRefAudio": DirectorLoadRefAudio,
     "DirectorRoughCutPreview": DirectorRoughCutPreview,
     "DirectorVideoArchive": DirectorVideoArchive,
 }
@@ -24,6 +26,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "DirectorShotPicker": "Director Shot Picker",
     "DirectorAssetSaver": "Director Asset Saver",
     "DirectorLoadRefImage": "Director Load Ref Image",
+    "DirectorLoadRefAudio": "Director Load Ref Audio",
     "DirectorRoughCutPreview": "Director Rough Cut Preview",
     "DirectorVideoArchive": "Director Video Archive",
 }

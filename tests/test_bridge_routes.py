@@ -430,5 +430,56 @@ class TestDirectorBridgeAppRoutes:
         scan = br.scan_project_media(tmp_path)
         assert scan["rough_cut"] == "06_export/rough_cut_preview.mp4"
 
+    def test_director_load_ref_audio_and_ref2va_voice_wiring(self, tmp_path: Path) -> None:
+        import struct
+        import wave
+        from director_json_parser import NODE_CLASS_MAPPINGS
+        from director_json_parser.bridge_routes import build_ref2va_clip_prompt_graph
+
+        assert "DirectorLoadRefAudio" in NODE_CLASS_MAPPINGS
+
+        wav_path = tmp_path / "01_assets" / "voice_narrator.wav"
+        wav_path.parent.mkdir(parents=True)
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(struct.pack("<10h", *([0, 1000, -1000, 500, -500] * 2)))
+
+        loader = NODE_CLASS_MAPPINGS["DirectorLoadRefAudio"]()
+        audio, loaded_path, has_audio = loader.load_ref_audio(
+            project_root=str(tmp_path),
+            voice_rel_path="01_assets/voice_narrator.wav",
+        )
+        assert has_audio is True
+        assert Path(loaded_path) == wav_path.resolve()
+        assert isinstance(audio, dict)
+        assert audio["sample_rate"] == 24000
+        assert "waveform" in audio
+
+        # Path traversal must fail
+        with pytest.raises(ValueError):
+            loader.load_ref_audio(project_root=str(tmp_path), voice_rel_path="../escape.wav")
+
+        # build_ref2va_clip_prompt_graph wires DirectorLoadRefAudio -> ref_audios.ref_audio_1
+        ref_img = tmp_path / "01_assets" / "hero.png"
+        ref_img.write_bytes(b"\x89PNG\r\n\x1a\nHERO")
+        graph = build_ref2va_clip_prompt_graph(
+            project_root=str(tmp_path),
+            clip_id="SH01_C01",
+            prompt="Slow dolly-in",
+            width=576,
+            height=1024,
+            frames=124,
+            seed=42,
+            ref_rel_paths=["01_assets/hero.png"],
+            voice_rel_path="01_assets/voice_narrator.wav",
+        )
+        by_type = {node["class_type"]: node for node in graph.values()}
+        assert "DirectorLoadRefAudio" in by_type
+        assert by_type["DirectorLoadRefAudio"]["inputs"]["voice_rel_path"] == "01_assets/voice_narrator.wav"
+        assert "ref_audios.ref_audio_1" in by_type["MiniMaxH3ReferenceToVideo"]["inputs"]
+
+
 
 

@@ -1162,3 +1162,82 @@ class DirectorVideoArchive:
             "ui": {"text": [summary]},
             "result": (str(dest),),
         }
+
+
+def _read_wav_pcm_fallback(path: Path) -> tuple[list[list[list[float]]], int]:
+    import struct
+    import wave
+
+    with wave.open(str(path), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        sample_rate = wf.getframerate()
+        nframes = wf.getnframes()
+        raw = wf.readframes(nframes)
+
+    if sampwidth == 2:
+        total_samples = len(raw) // 2
+        ints = struct.unpack(f"<{total_samples}h", raw)
+        floats = [v / 32768.0 for v in ints]
+    elif sampwidth == 1:
+        floats = [(b - 128) / 128.0 for b in raw]
+    else:
+        raise ValueError(f"Unsupported WAV sample width {sampwidth}; install torchaudio or use 16-bit PCM WAV")
+
+    per_channel: list[list[float]] = [[] for _ in range(max(1, channels))]
+    for i, sample in enumerate(floats):
+        per_channel[i % channels].append(sample)
+    return [per_channel], int(sample_rate)
+
+
+class DirectorLoadRefAudio:
+    """Loads a voice reference audio file directly from <project_root>/<voice_rel_path>."""
+
+    CATEGORY = CATEGORY
+    RETURN_TYPES = ("AUDIO", "STRING", "BOOLEAN")
+    RETURN_NAMES = ("audio", "loaded_path", "has_audio")
+    FUNCTION = "load_ref_audio"
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {
+            "required": {
+                "project_root": ("STRING", {"default": ""}),
+                "voice_rel_path": ("STRING", {"default": ""}),
+            },
+        }
+
+    def load_ref_audio(
+        self,
+        project_root: str,
+        voice_rel_path: str,
+    ) -> tuple[dict[str, Any], str, bool]:
+        if not project_root or not project_root.strip():
+            raise ValueError("project_root must be a non-empty path")
+        target = resolve_safe_rel_path(project_root, voice_rel_path)
+        if not target.is_file() or target.stat().st_size <= 0:
+            raise ValueError(f"Voice reference audio missing or empty on disk: {voice_rel_path!r}")
+
+        try:
+            import torchaudio  # type: ignore
+
+            waveform, sample_rate = torchaudio.load(str(target))
+            return (
+                {"waveform": waveform.unsqueeze(0), "sample_rate": int(sample_rate)},
+                str(target),
+                True,
+            )
+        except Exception:
+            waveform_list, sample_rate = _read_wav_pcm_fallback(target)
+            try:
+                import torch  # type: ignore
+
+                waveform_obj: Any = torch.tensor(waveform_list, dtype=torch.float32)
+            except Exception:
+                waveform_obj = waveform_list
+            return (
+                {"waveform": waveform_obj, "sample_rate": int(sample_rate)},
+                str(target),
+                True,
+            )
+

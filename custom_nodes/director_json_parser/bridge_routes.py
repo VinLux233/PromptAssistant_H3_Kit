@@ -570,6 +570,16 @@ def build_ref2va_clip_prompt_graph(
         }
         ref2va_inputs[f"ref_images.ref_image_{idx + 1}"] = [node_id, 0]
 
+    if voice_rel_path:
+        graph["200"] = {
+            "class_type": "DirectorLoadRefAudio",
+            "inputs": {
+                "project_root": str(root),
+                "voice_rel_path": voice_rel_path,
+            },
+        }
+        ref2va_inputs["ref_audios.ref_audio_1"] = ["200", 0]
+
     return graph
 
 
