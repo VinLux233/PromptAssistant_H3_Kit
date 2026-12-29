@@ -611,6 +611,25 @@ class TestDirectorBridgeAppRoutes:
         assert approve.status == 200
         assert (tmp_path / "03_previz" / "SH01_C01.mp4").read_bytes() == b"take-2"
 
+    def test_pick_directory_endpoint_returns_selected_path_and_handles_cancel(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        app_ok = DirectorBridgeApp(pick_directory=lambda _init, _title: str(tmp_path))
+        resp = app_ok.handle_pick_directory(
+            {"initial_dir": "", "title": "选择工程父目录"},
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert resp.status == 200
+        data = json.loads(resp.body.decode("utf-8"))
+        assert data["selected_dir"] == str(tmp_path)
+        assert data["cancelled"] is False
+
+        app_cancel = DirectorBridgeApp(pick_directory=lambda _init, _title: "")
+        resp2 = app_cancel.handle_pick_directory({}, origin="https://prompt-assistant-3yc.pages.dev")
+        assert resp2.status == 200
+        assert json.loads(resp2.body.decode("utf-8"))["cancelled"] is True
+
+
 
 
 

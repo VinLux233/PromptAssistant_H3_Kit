@@ -830,10 +830,12 @@ class DirectorBridgeApp:
         submit_prompt: Callable[[dict[str, Any]], str] | None = None,
         get_prompt_status: Callable[[str], dict[str, Any]] | None = None,
         get_queue_summary: Callable[[], dict[str, int]] | None = None,
+        pick_directory: Callable[[str, str], str] | None = None,
     ) -> None:
         self._submit_prompt = submit_prompt
         self._get_prompt_status = get_prompt_status
         self._get_queue_summary = get_queue_summary
+        self._pick_directory = pick_directory or pick_directory_native
         self._job_meta: dict[str, dict[str, Any]] = {}
 
     def handle_options(self, *, origin: str | None = None) -> BridgeResponse:
@@ -875,6 +877,24 @@ class DirectorBridgeApp:
             return _json_response({"ok": True, **result}, status=200, origin=origin)
         except Exception as exc:
             return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_pick_directory(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            initial_dir = str(payload.get("initial_dir") or "")
+            title = str(payload.get("title") or "选择工程目录")
+            selected = self._pick_directory(initial_dir, title)
+            return _json_response(
+                {"ok": True, "selected_dir": selected, "cancelled": not bool(selected)},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=500, origin=origin)
 
     def handle_init_project(
         self,
@@ -1197,6 +1217,33 @@ def _loopback_base_url(prompt_server: Any) -> str:
     return f"http://127.0.0.1:{port}"
 
 
+def pick_directory_native(
+    initial_dir: str = "",
+    title: str = "选择工程目录",
+) -> str:
+    """Open the native OS folder picker dialog and return the selected path (or '' if cancelled)."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        kwargs: dict[str, Any] = {"title": title}
+        if initial_dir and Path(initial_dir).is_dir():
+            kwargs["initialdir"] = str(Path(initial_dir).resolve())
+        selected = filedialog.askdirectory(**kwargs)
+        return str(Path(selected)) if selected else ""
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+
 def _make_comfy_backends(prompt_server: Any) -> tuple[
     Callable[[dict[str, Any]], str],
     Callable[[str], dict[str, Any]],
@@ -1342,6 +1389,14 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_scan_project, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/pick_directory")
+    async def _bridge_pick_directory(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_pick_directory, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 
