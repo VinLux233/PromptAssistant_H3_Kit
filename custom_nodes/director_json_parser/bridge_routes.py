@@ -69,9 +69,14 @@ def scan_project_media(project_root: str | Path) -> dict[str, Any]:
             assets[asset_id] = {"approved": None, "candidates": []}
         return assets[asset_id]
 
-    def _ensure_clip(clip_id: str) -> dict[str, str | None]:
+    def _ensure_clip(clip_id: str) -> dict[str, Any]:
         if clip_id not in clips:
-            clips[clip_id] = {"previz": None, "final": None}
+            clips[clip_id] = {
+                "previz": None,
+                "final": None,
+                "previz_candidates": [],
+                "final_candidates": [],
+            }
         return clips[clip_id]
 
     assets_dir = root / "01_assets"
@@ -104,6 +109,21 @@ def scan_project_media(project_root: str | Path) -> dict[str, Any]:
                 if entry.is_file() and entry.stat().st_size > 0 and entry.suffix.lower() in _VIDEO_EXTS:
                     clip_entry = _ensure_clip(entry.stem)
                     clip_entry[stage_key] = f"{folder_name}/{entry.name}"
+
+            cand_root = stage_dir / "_candidates"
+            if cand_root.is_dir():
+                cand_field = f"{stage_key}_candidates"
+                for sub in sorted(cand_root.iterdir(), key=lambda p: p.name):
+                    if not sub.is_dir():
+                        continue
+                    cid = sub.name
+                    found_takes: list[str] = []
+                    for vid in sorted(sub.iterdir(), key=lambda p: p.name):
+                        if vid.is_file() and vid.stat().st_size > 0 and vid.suffix.lower() in _VIDEO_EXTS:
+                            found_takes.append(f"{folder_name}/_candidates/{cid}/{vid.name}")
+                    if found_takes:
+                        clip_entry = _ensure_clip(cid)
+                        clip_entry[cand_field] = found_takes
 
     rough_cut_rel: str | None = None
     export_dir = root / "06_export"
@@ -143,10 +163,117 @@ def _find_ffmpeg_bin() -> str | None:
     return None
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.stem}_", suffix=".tmp", dir=str(path.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_text(text, encoding="utf-8")
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def init_project_on_disk(
+    parent_dir: str | Path,
+    project_id: str,
+    manifest: dict[str, Any],
+    script_md: str = "",
+) -> Path:
+    parent = _validate_project_root(parent_dir)
+    safe_pid = _validate_safe_id(project_id, "project_id")
+    proj_dir = resolve_safe_rel_path(parent, safe_pid)
+    proj_dir.mkdir(parents=True, exist_ok=True)
+    ensure_project_dirs(proj_dir)
+    (proj_dir / "03_previz" / "_candidates").mkdir(parents=True, exist_ok=True)
+    (proj_dir / "04_final_shots" / "_candidates").mkdir(parents=True, exist_ok=True)
+
+    _atomic_write_text(
+        proj_dir / "project_manifest.json",
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+    )
+    if script_md and script_md.strip():
+        _atomic_write_text(proj_dir / "script.md", script_md)
+    return proj_dir
+
+
+def save_project_on_disk(
+    project_root: str | Path,
+    manifest: dict[str, Any],
+    script_md: str = "",
+) -> Path:
+    proj_dir = _validate_project_root(project_root)
+    proj_dir.mkdir(parents=True, exist_ok=True)
+    ensure_project_dirs(proj_dir)
+    (proj_dir / "03_previz" / "_candidates").mkdir(parents=True, exist_ok=True)
+    (proj_dir / "04_final_shots" / "_candidates").mkdir(parents=True, exist_ok=True)
+
+    _atomic_write_text(
+        proj_dir / "project_manifest.json",
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+    )
+    if script_md and script_md.strip():
+        _atomic_write_text(proj_dir / "script.md", script_md)
+    return proj_dir
+
+
+def next_clip_candidate_rel_path(
+    project_root: str | Path,
+    clip_id: str,
+    render_stage: str = "previz",
+) -> str:
+    root = _validate_project_root(project_root)
+    safe_id = _validate_safe_id(clip_id, "clip_id")
+    if render_stage not in ("previz", "final"):
+        raise ValueError(f"render_stage must be 'previz' or 'final', got {render_stage!r}")
+    stage_dir = "03_previz" if render_stage == "previz" else "04_final_shots"
+    cand_dir = resolve_safe_rel_path(root, f"{stage_dir}/_candidates/{safe_id}")
+    max_idx = 0
+    if cand_dir.is_dir():
+        pat = re.compile(rf"^{re.escape(safe_id)}_(\d+)\.mp4$", re.IGNORECASE)
+        for p in cand_dir.iterdir():
+            m = pat.match(p.name)
+            if m:
+                max_idx = max(max_idx, int(m.group(1)))
+    return f"{stage_dir}/_candidates/{safe_id}/{safe_id}_{max_idx + 1:04d}.mp4"
+
+
+def approve_clip_candidate(
+    project_root: str | Path,
+    clip_id: str,
+    candidate_rel_path: str,
+    render_stage: str = "previz",
+) -> str:
+    root = _validate_project_root(project_root)
+    safe_id = _validate_safe_id(clip_id, "clip_id")
+    if render_stage not in ("previz", "final"):
+        raise ValueError(f"render_stage must be 'previz' or 'final', got {render_stage!r}")
+    src = resolve_safe_rel_path(root, candidate_rel_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise ValueError(f"Clip candidate file missing or empty: {candidate_rel_path!r}")
+    stage_dir = "03_previz" if render_stage == "previz" else "04_final_shots"
+    approved_rel = f"{stage_dir}/{safe_id}.mp4"
+    dst = resolve_safe_rel_path(root, approved_rel)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{safe_id}_", suffix=".tmp", dir=str(dst.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dst)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return approved_rel
+
+
 def merge_clips_to_rough_cut(
     project_root: str | Path,
     clip_rel_paths: list[str],
     output_filename: str = "rough_cut_preview.mp4",
+    upscale_2k: bool = False,
 ) -> tuple[str, int]:
     root = _validate_project_root(project_root)
     if not clip_rel_paths:
@@ -172,6 +299,45 @@ def merge_clips_to_rough_cut(
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg executable not found in PATH or imageio_ffmpeg")
 
+    concat_inputs = resolved_inputs
+    if upscale_2k:
+        upscaled_list: list[Path] = []
+        up_dir = root / "05_upscaled_2k"
+        up_dir.mkdir(parents=True, exist_ok=True)
+        for src_clip in resolved_inputs:
+            up_target = up_dir / f"{src_clip.stem}_2k.mp4"
+            if not up_target.is_file() or up_target.stat().st_size <= 0:
+                up_tmp = up_target.with_suffix(".part.mp4")
+                cmd_up = [
+                    ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(src_clip),
+                    "-vf",
+                    "scale=w='if(gte(iw,ih),2048,-2)':h='if(gte(iw,ih),-2,2048)':flags=lanczos",
+                    "-c:v",
+                    "libx264",
+                    "-crf",
+                    "16",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-movflags",
+                    "+faststart",
+                    str(up_tmp),
+                ]
+                try:
+                    up_res = subprocess.run(cmd_up, capture_output=True, text=True)
+                    if up_res.returncode != 0 or not up_tmp.is_file() or up_tmp.stat().st_size <= 0:
+                        raise RuntimeError(f"2K upscale failed for {src_clip.name}: {(up_res.stderr or '')[:200]}")
+                    os.replace(up_tmp, up_target)
+                finally:
+                    if up_tmp.exists():
+                        up_tmp.unlink(missing_ok=True)
+            upscaled_list.append(up_target)
+        concat_inputs = upscaled_list
+
     fd, list_name = tempfile.mkstemp(prefix=".roughcut_", suffix=".txt", dir=str(out_path.parent))
     os.close(fd)
     list_path = Path(list_name)
@@ -179,7 +345,7 @@ def merge_clips_to_rough_cut(
 
     try:
         lines = []
-        for clip_path in resolved_inputs:
+        for clip_path in concat_inputs:
             escaped = str(clip_path).replace("\\", "/").replace("'", "'\\''")
             lines.append(f"file '{escaped}'")
         list_path.write_text("\n".join(lines), encoding="utf-8")
@@ -391,6 +557,7 @@ def build_ref2va_clip_prompt_graph(
     ref_rel_paths: list[str] | None = None,
     voice_rel_path: str | None = None,
     render_stage: str = "previz",
+    use_candidate_path: bool = False,
 ) -> dict[str, Any]:
     root = _validate_project_root(project_root)
     safe_clip_id = _validate_safe_id(clip_id, "clip_id")
@@ -419,8 +586,13 @@ def build_ref2va_clip_prompt_graph(
 
     ensure_project_dirs(root)
     stage_dir = "03_previz" if render_stage == "previz" else "04_final_shots"
-    output_rel_path = f"{stage_dir}/{safe_clip_id}.mp4"
+    output_rel_path = (
+        next_clip_candidate_rel_path(root, safe_clip_id, render_stage)
+        if use_candidate_path
+        else f"{stage_dir}/{safe_clip_id}.mp4"
+    )
     vhs_prefix = f"{stage_dir}/{safe_clip_id}"
+    use_hq_20step = bool(use_candidate_path and render_stage == "final")
 
     ref2va_inputs: dict[str, Any] = {
         "clip": ["2", 0],
@@ -469,20 +641,45 @@ def build_ref2va_clip_prompt_graph(
                 "shift_audio": 3.0,
             },
         },
-        "6": {
-            "class_type": "MiniMaxH3PDDAccApply",
-            "inputs": {
-                "model": ["5", 0],
-                "pdd_file": REF2VA_PDD_FILE,
-                "nfe": "8",
-                "lora_strength": 1.0,
-                "head_strength": 1.0,
-                "on_off_grid": "error",
-                "partition": "",
-                "enabled": True,
-                "partition_check": "error",
-            },
-        },
+        "6": (
+            {
+                "class_type": "MiniMaxH3Accelerator",
+                "inputs": {
+                    "model": ["5", 0],
+                    "preset": "Balanced",
+                },
+            }
+            if use_hq_20step
+            else {
+                "class_type": "MiniMaxH3PDDAccApply",
+                "inputs": {
+                    "model": ["5", 0],
+                    "pdd_file": REF2VA_PDD_FILE,
+                    "nfe": "8",
+                    "lora_strength": 1.0,
+                    "head_strength": 1.0,
+                    "on_off_grid": "error",
+                    "partition": "",
+                    "enabled": True,
+                    "partition_check": "error",
+                },
+            }
+        ),
+        **(
+            {
+                "60": {
+                    "class_type": "BasicScheduler",
+                    "inputs": {
+                        "model": ["6", 0],
+                        "scheduler": "simple",
+                        "steps": 20,
+                        "denoise": 1.0,
+                    },
+                }
+            }
+            if use_hq_20step
+            else {}
+        ),
         "7": {
             "class_type": "MiniMaxH3ReferenceToVideo",
             "inputs": ref2va_inputs,
@@ -512,7 +709,7 @@ def build_ref2va_clip_prompt_graph(
                 "noise": ["9", 0],
                 "guider": ["8", 0],
                 "sampler": ["10", 0],
-                "sigmas": ["6", 1],
+                "sigmas": ["60", 0] if use_hq_20step else ["6", 1],
                 "latent_image": ["7", 1],
             },
         },
@@ -679,6 +876,74 @@ class DirectorBridgeApp:
         except Exception as exc:
             return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
 
+    def handle_init_project(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            manifest = payload.get("manifest")
+            if not isinstance(manifest, dict):
+                raise ValueError("manifest must be a JSON object")
+            proj_dir = init_project_on_disk(
+                payload.get("parent_dir", ""),
+                str(payload.get("project_id", "")),
+                manifest,
+                str(payload.get("script_md") or ""),
+            )
+            return _json_response(
+                {"ok": True, "project_root": str(proj_dir)},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_save_project(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            manifest = payload.get("manifest")
+            if not isinstance(manifest, dict):
+                raise ValueError("manifest must be a JSON object")
+            proj_dir = save_project_on_disk(
+                payload.get("project_root", ""),
+                manifest,
+                str(payload.get("script_md") or ""),
+            )
+            return _json_response(
+                {"ok": True, "project_root": str(proj_dir)},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_approve_clip(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            approved_rel = approve_clip_candidate(
+                payload.get("project_root", ""),
+                str(payload.get("clip_id", "")),
+                str(payload.get("candidate_rel_path", "")),
+                str(payload.get("render_stage") or "previz"),
+            )
+            return _json_response(
+                {"ok": True, "approved_rel_path": approved_rel},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
     def handle_approve_asset(
         self,
         payload: dict[str, Any],
@@ -764,6 +1029,8 @@ class DirectorBridgeApp:
             seed_int = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
             clip_id = str(payload.get("clip_id", ""))
             render_stage = str(payload.get("render_stage", "previz"))
+            use_candidate_path = bool(payload.get("use_candidate_path", False))
+            auto_approve = bool(payload.get("auto_approve", False))
             graph = build_ref2va_clip_prompt_graph(
                 project_root=str(payload.get("project_root", "")),
                 clip_id=clip_id,
@@ -775,13 +1042,15 @@ class DirectorBridgeApp:
                 ref_rel_paths=payload.get("ref_rel_paths") or [],
                 voice_rel_path=payload.get("voice_rel_path") or None,
                 render_stage=render_stage,
+                use_candidate_path=use_candidate_path,
             )
             prompt_id = self._submit_prompt(graph)
-            stage_dir = "03_previz" if render_stage == "previz" else "04_final_shots"
-            expected_rel = f"{stage_dir}/{clip_id}.mp4"
+            expected_rel = graph["15"]["inputs"]["output_rel_path"]
             self._job_meta[prompt_id] = {
                 "kind": "clip",
                 "clip_id": clip_id,
+                "render_stage": render_stage,
+                "auto_approve": auto_approve and use_candidate_path,
                 "project_root": str(payload.get("project_root", "")),
                 "output_rel_path": expected_rel,
             }
@@ -805,16 +1074,20 @@ class DirectorBridgeApp:
         origin: str | None = None,
     ) -> BridgeResponse:
         try:
+            upscale_2k = bool(payload.get("upscale_2k", False))
+            default_name = "rough_cut_2k.mp4" if upscale_2k else "rough_cut_preview.mp4"
             output_rel, included_count = merge_clips_to_rough_cut(
                 payload.get("project_root", ""),
                 list(payload.get("clip_rel_paths") or []),
-                str(payload.get("output_filename") or "rough_cut_preview.mp4"),
+                str(payload.get("output_filename") or default_name),
+                upscale_2k=upscale_2k,
             )
             return _json_response(
                 {
                     "ok": True,
                     "output_rel_path": output_rel,
                     "included_count": included_count,
+                    "upscale_2k": upscale_2k,
                 },
                 status=200,
                 origin=origin,
@@ -845,11 +1118,23 @@ class DirectorBridgeApp:
             )
         try:
             info = self._get_prompt_status(prompt_id)
+            status = info.get("status", "unknown")
+            if status == "done" and meta.get("kind") == "clip" and meta.get("auto_approve"):
+                try:
+                    approve_clip_candidate(
+                        meta["project_root"],
+                        meta["clip_id"],
+                        meta["output_rel_path"],
+                        meta.get("render_stage", "previz"),
+                    )
+                    meta["auto_approve"] = False
+                except Exception:
+                    pass
             return _json_response(
                 {
                     "ok": True,
                     "prompt_id": prompt_id,
-                    "status": info.get("status", "unknown"),
+                    "status": status,
                     "output_rel_path": info.get("output_rel_path") or meta.get("output_rel_path"),
                     "error": info.get("error"),
                 },
@@ -1057,6 +1342,30 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_scan_project, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/init_project")
+    async def _bridge_init_project(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_init_project, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/save_project")
+    async def _bridge_save_project(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_save_project, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/approve_clip")
+    async def _bridge_approve_clip(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_approve_clip, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 

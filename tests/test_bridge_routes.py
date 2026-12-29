@@ -480,6 +480,138 @@ class TestDirectorBridgeAppRoutes:
         assert by_type["DirectorLoadRefAudio"]["inputs"]["voice_rel_path"] == "01_assets/voice_narrator.wav"
         assert "ref_audios.ref_audio_1" in by_type["MiniMaxH3ReferenceToVideo"]["inputs"]
 
+    def test_init_and_save_project_on_disk_creates_dirs_and_writes_manifest(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        app = DirectorBridgeApp()
+        manifest = {
+            "schema_version": "1.1",
+            "project_id": "solar_underground",
+            "title": "地底太阳",
+            "genre_preset": "short_drama",
+            "hardware_tier": "flagship_24g",
+            "assets": [],
+            "clips": [],
+        }
+
+        init_resp = app.handle_init_project(
+            {
+                "parent_dir": str(tmp_path),
+                "project_id": "solar_underground",
+                "manifest": manifest,
+                "script_md": "# 地底太阳\n## SC01 坠落",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert init_resp.status == 200
+        data = json.loads(init_resp.body.decode("utf-8"))
+        proj_dir = tmp_path / "solar_underground"
+        assert Path(data["project_root"]) == proj_dir.resolve()
+        assert (proj_dir / "project_manifest.json").is_file()
+        assert (proj_dir / "script.md").read_text(encoding="utf-8").startswith("# 地底太阳")
+        assert (proj_dir / "01_assets" / "_candidates").is_dir()
+        assert (proj_dir / "03_previz" / "_candidates").is_dir()
+        assert (proj_dir / "04_final_shots" / "_candidates").is_dir()
+        assert (proj_dir / "05_upscaled_2k").is_dir()
+        assert (proj_dir / "06_export").is_dir()
+
+        # Bad project_id blocked
+        bad_resp = app.handle_init_project(
+            {"parent_dir": str(tmp_path), "project_id": "../escape", "manifest": manifest},
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert bad_resp.status == 400
+
+        # Save project updates manifest & script
+        manifest["title"] = "地底太阳 v2"
+        save_resp = app.handle_save_project(
+            {
+                "project_root": str(proj_dir),
+                "manifest": manifest,
+                "script_md": "# 地底太阳 v2",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert save_resp.status == 200
+        assert json.loads((proj_dir / "project_manifest.json").read_text(encoding="utf-8"))["title"] == "地底太阳 v2"
+
+    def test_clip_candidates_versioning_approve_and_final_20step_graph(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import (
+            DirectorBridgeApp,
+            build_ref2va_clip_prompt_graph,
+            scan_project_media,
+        )
+
+        ref_img = tmp_path / "01_assets" / "hero.png"
+        ref_img.parent.mkdir(parents=True)
+        ref_img.write_bytes(b"\x89PNG\r\n\x1a\nHERO")
+
+        # Previz uses PDD 8-step and writes to incrementing candidate path
+        g_previz = build_ref2va_clip_prompt_graph(
+            project_root=str(tmp_path),
+            clip_id="SH01_C01",
+            prompt="Fast dolly-in",
+            width=576,
+            height=1024,
+            frames=124,
+            seed=11,
+            ref_rel_paths=["01_assets/hero.png"],
+            render_stage="previz",
+            use_candidate_path=True,
+        )
+        by_type_p = {n["class_type"]: n for n in g_previz.values()}
+        assert "MiniMaxH3PDDAccApply" in by_type_p
+        assert by_type_p["DirectorVideoArchive"]["inputs"]["output_rel_path"] == (
+            "03_previz/_candidates/SH01_C01/SH01_C01_0001.mp4"
+        )
+
+        # Final uses 20-step BasicScheduler (no PDD distillation) + Accelerator Balanced
+        g_final = build_ref2va_clip_prompt_graph(
+            project_root=str(tmp_path),
+            clip_id="SH01_C01",
+            prompt="Fast dolly-in",
+            width=576,
+            height=1024,
+            frames=124,
+            seed=11,
+            ref_rel_paths=["01_assets/hero.png"],
+            render_stage="final",
+            use_candidate_path=True,
+        )
+        by_type_f = {n["class_type"]: n for n in g_final.values()}
+        assert "MiniMaxH3PDDAccApply" not in by_type_f
+        assert by_type_f["BasicScheduler"]["inputs"]["steps"] == 20
+        assert by_type_f["DirectorVideoArchive"]["inputs"]["output_rel_path"] == (
+            "04_final_shots/_candidates/SH01_C01/SH01_C01_0001.mp4"
+        )
+
+        # Scan finds candidates and approve_clip copies chosen take to approved path
+        cand1 = tmp_path / "03_previz" / "_candidates" / "SH01_C01" / "SH01_C01_0001.mp4"
+        cand2 = tmp_path / "03_previz" / "_candidates" / "SH01_C01" / "SH01_C01_0002.mp4"
+        cand1.parent.mkdir(parents=True, exist_ok=True)
+        cand1.write_bytes(b"take-1")
+        cand2.write_bytes(b"take-2")
+
+        scan = scan_project_media(tmp_path)
+        assert scan["clips"]["SH01_C01"]["previz_candidates"] == [
+            "03_previz/_candidates/SH01_C01/SH01_C01_0001.mp4",
+            "03_previz/_candidates/SH01_C01/SH01_C01_0002.mp4",
+        ]
+
+        app = DirectorBridgeApp()
+        approve = app.handle_approve_clip(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C01",
+                "candidate_rel_path": "03_previz/_candidates/SH01_C01/SH01_C01_0002.mp4",
+                "render_stage": "previz",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert approve.status == 200
+        assert (tmp_path / "03_previz" / "SH01_C01.mp4").read_bytes() == b"take-2"
+
+
 
 
 
