@@ -374,4 +374,61 @@ class TestDirectorBridgeAppRoutes:
         res_other = asyncio.run(middleware(req_other, ok_handler))
         assert "Access-Control-Allow-Private-Network" not in res_other.headers
 
+    def test_scan_project_detects_rough_cut_and_rough_cut_endpoint_merges_clips(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from director_json_parser import bridge_routes as br
+
+        c1 = tmp_path / "03_previz" / "SH01_C01.mp4"
+        c2 = tmp_path / "03_previz" / "SH02_C01.mp4"
+        c1.parent.mkdir(parents=True)
+        c1.write_bytes(b"mp4-1")
+        c2.write_bytes(b"mp4-2")
+
+        recorded_concat: list[str] = []
+
+        def fake_run(cmd, **_kwargs):
+            idx = cmd.index("-i") + 1
+            recorded_concat.extend(Path(cmd[idx]).read_text(encoding="utf-8").splitlines())
+            Path(cmd[-1]).write_bytes(b"merged-rough-cut-bytes")
+
+            class _Res:
+                returncode = 0
+                stderr = ""
+
+            return _Res()
+
+        monkeypatch.setattr(br, "_find_ffmpeg_bin", lambda: "ffmpeg")
+        monkeypatch.setattr(br.subprocess, "run", fake_run)
+
+        app = br.DirectorBridgeApp()
+
+        # Empty clip list -> 400
+        bad = app.handle_rough_cut(
+            {"project_root": str(tmp_path), "clip_rel_paths": []},
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert bad.status == 400
+
+        # Valid merge -> 200 and creates 06_export/rough_cut_preview.mp4
+        ok = app.handle_rough_cut(
+            {
+                "project_root": str(tmp_path),
+                "clip_rel_paths": ["03_previz/SH01_C01.mp4", "03_previz/SH02_C01.mp4"],
+                "output_filename": "rough_cut_preview.mp4",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert ok.status == 200
+        data = json.loads(ok.body.decode("utf-8"))
+        assert data["output_rel_path"] == "06_export/rough_cut_preview.mp4"
+        assert data["included_count"] == 2
+        assert len(recorded_concat) == 2
+        assert (tmp_path / "06_export" / "rough_cut_preview.mp4").read_bytes() == b"merged-rough-cut-bytes"
+
+        # scan_project_media now reports rough_cut
+        scan = br.scan_project_media(tmp_path)
+        assert scan["rough_cut"] == "06_export/rough_cut_preview.mp4"
+
+
 

@@ -7,6 +7,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import tempfile
 import urllib.error
 import urllib.request
@@ -104,11 +105,134 @@ def scan_project_media(project_root: str | Path) -> dict[str, Any]:
                     clip_entry = _ensure_clip(entry.stem)
                     clip_entry[stage_key] = f"{folder_name}/{entry.name}"
 
+    rough_cut_rel: str | None = None
+    export_dir = root / "06_export"
+    if export_dir.is_dir():
+        preferred = export_dir / "rough_cut_preview.mp4"
+        if preferred.is_file() and preferred.stat().st_size > 0:
+            rough_cut_rel = "06_export/rough_cut_preview.mp4"
+        else:
+            for entry in sorted(export_dir.iterdir(), key=lambda p: p.name):
+                if entry.is_file() and entry.stat().st_size > 0 and entry.suffix.lower() in _VIDEO_EXTS:
+                    rough_cut_rel = f"06_export/{entry.name}"
+                    break
+
     return {
         "project_root": str(root),
         "assets": assets,
         "clips": clips,
+        "rough_cut": rough_cut_rel,
     }
+
+
+def _find_ffmpeg_bin() -> str | None:
+    env_bin = os.environ.get("FFMPEG_BIN", "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg  # type: ignore
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).is_file():
+            return str(exe)
+    except Exception:
+        pass
+    return None
+
+
+def merge_clips_to_rough_cut(
+    project_root: str | Path,
+    clip_rel_paths: list[str],
+    output_filename: str = "rough_cut_preview.mp4",
+) -> tuple[str, int]:
+    root = _validate_project_root(project_root)
+    if not clip_rel_paths:
+        raise ValueError("clip_rel_paths must contain at least one generated clip video")
+
+    clean_name = Path(output_filename or "rough_cut_preview.mp4").name
+    if not clean_name.lower().endswith(".mp4"):
+        clean_name = f"{clean_name}.mp4"
+    output_rel = f"06_export/{clean_name}"
+    out_path = resolve_safe_rel_path(root, output_rel)
+
+    resolved_inputs: list[Path] = []
+    for rel in clip_rel_paths:
+        p = resolve_safe_rel_path(root, rel)
+        if not p.is_file() or p.stat().st_size <= 0:
+            raise ValueError(f"Clip video missing or empty on disk: {rel!r}")
+        resolved_inputs.append(p)
+
+    ensure_project_dirs(root)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    ffmpeg_bin = _find_ffmpeg_bin()
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg executable not found in PATH or imageio_ffmpeg")
+
+    fd, list_name = tempfile.mkstemp(prefix=".roughcut_", suffix=".txt", dir=str(out_path.parent))
+    os.close(fd)
+    list_path = Path(list_name)
+    tmp_out = out_path.with_suffix(".part.mp4")
+
+    try:
+        lines = []
+        for clip_path in resolved_inputs:
+            escaped = str(clip_path).replace("\\", "/").replace("'", "'\\''")
+            lines.append(f"file '{escaped}'")
+        list_path.write_text("\n".join(lines), encoding="utf-8")
+
+        cmd_copy = [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_path),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(tmp_out),
+        ]
+        res = subprocess.run(cmd_copy, capture_output=True, text=True)
+        if res.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 0:
+            cmd_reencode = [
+                ffmpeg_bin,
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(list_path),
+                "-c:v",
+                "libx264",
+                "-crf",
+                "19",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-movflags",
+                "+faststart",
+                str(tmp_out),
+            ]
+            res2 = subprocess.run(cmd_reencode, capture_output=True, text=True)
+            if res2.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 0:
+                raise RuntimeError(f"ffmpeg rough cut failed: {(res2.stderr or res.stderr or '')[:300]}")
+
+        os.replace(tmp_out, out_path)
+    finally:
+        list_path.unlink(missing_ok=True)
+        if tmp_out.exists():
+            tmp_out.unlink(missing_ok=True)
+
+    return output_rel, len(resolved_inputs)
 
 
 def approve_asset_candidate(
@@ -664,6 +788,30 @@ class DirectorBridgeApp:
         except Exception as exc:
             return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
 
+    def handle_rough_cut(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            output_rel, included_count = merge_clips_to_rough_cut(
+                payload.get("project_root", ""),
+                list(payload.get("clip_rel_paths") or []),
+                str(payload.get("output_filename") or "rough_cut_preview.mp4"),
+            )
+            return _json_response(
+                {
+                    "ok": True,
+                    "output_rel_path": output_rel,
+                    "included_count": included_count,
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
     def handle_job_status(
         self,
         prompt_id: str,
@@ -923,6 +1071,14 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_generate_clip, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/rough_cut")
+    async def _bridge_rough_cut(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_rough_cut, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 
