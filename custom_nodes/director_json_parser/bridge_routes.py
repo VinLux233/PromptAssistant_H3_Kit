@@ -818,6 +818,24 @@ def _make_comfy_backends(prompt_server: Any) -> tuple[
 _REGISTERED = False
 
 
+def create_bridge_pna_middleware() -> Callable[[Any, Any], Any]:
+    """Create a middleware that appends Access-Control-Allow-Private-Network: true
+    strictly on /director_bridge/* responses already permitted by ComfyUI's CORS layer.
+    """
+    async def _bridge_pna_middleware(request: Any, handler: Any) -> Any:
+        response = await handler(request)
+        path = getattr(request, "path", "") or ""
+        if (
+            path.startswith("/director_bridge/")
+            and getattr(response, "status", 500) < 400
+            and "Access-Control-Allow-Origin" in getattr(response, "headers", {})
+        ):
+            response.headers["Access-Control-Allow-Private-Network"] = "true"
+        return response
+
+    return _bridge_pna_middleware
+
+
 def register_bridge_routes(prompt_server: Any = None) -> bool:
     """Register /director_bridge/* HTTP routes on a live ComfyUI PromptServer.
 
@@ -859,6 +877,14 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         )
 
     routes = prompt_server.routes
+
+    app_obj = getattr(prompt_server, "app", None)
+    if app_obj is not None and hasattr(app_obj, "middlewares"):
+        try:
+            pna_mw = web.middleware(create_bridge_pna_middleware())
+            app_obj.middlewares.insert(0, pna_mw)
+        except Exception:
+            pass
 
     @routes.options("/director_bridge/{tail:.*}")
     async def _bridge_options(request: Any) -> Any:

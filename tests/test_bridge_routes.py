@@ -340,3 +340,38 @@ class TestDirectorBridgeAppRoutes:
 
         assert register_bridge_routes(prompt_server=None) is False
 
+    def test_pna_middleware_adds_header_only_on_allowed_bridge_responses(self) -> None:
+        import asyncio
+        from types import SimpleNamespace
+
+        from director_json_parser.bridge_routes import create_bridge_pna_middleware
+
+        middleware = create_bridge_pna_middleware()
+
+        class FakeResp:
+            def __init__(self, status: int, headers: dict[str, str]) -> None:
+                self.status = status
+                self.headers = headers
+
+        # 1. Allowed CORS response on /director_bridge/* -> adds PNA header
+        async def ok_handler(_req):
+            return FakeResp(200, {"Access-Control-Allow-Origin": "https://prompt-assistant-2yc.pages.dev"})
+
+        req_ok = SimpleNamespace(path="/director_bridge/ping")
+        res_ok = asyncio.run(middleware(req_ok, ok_handler))
+        assert res_ok.headers["Access-Control-Allow-Private-Network"] == "true"
+
+        # 2. Denied 403 response from ComfyUI origin_only_middleware -> stays 403, no PNA bypass
+        async def denied_handler(_req):
+            return FakeResp(403, {})
+
+        res_denied = asyncio.run(middleware(req_ok, denied_handler))
+        assert res_denied.status == 403
+        assert "Access-Control-Allow-Private-Network" not in res_denied.headers
+
+        # 3. Unrelated ComfyUI route -> untouched
+        req_other = SimpleNamespace(path="/api/prompt")
+        res_other = asyncio.run(middleware(req_other, ok_handler))
+        assert "Access-Control-Allow-Private-Network" not in res_other.headers
+
+
