@@ -1234,10 +1234,16 @@ def pick_directory_native(
         "r.destroy(); "
         "print(p or '', end='')"
     )
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run(
         [sys.executable, "-c", script, title, init_arg],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
         timeout=300,
     )
     if proc.returncode != 0:
