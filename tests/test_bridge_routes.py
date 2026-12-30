@@ -835,6 +835,55 @@ class TestDirectorBridgeAppRoutes:
         assert listed["items"][0]["engine"] == "z_image_turbo"
         assert listed["items"][0]["rel_path"] == "01_assets/concept_001.png"
 
+    def test_import_concept_to_asset_copies_image_atomically_and_blocks_traversal(
+        self, tmp_path: Path
+    ) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp, scan_project_media
+
+        concept_root = tmp_path / "concepts"
+        project_root = tmp_path / "director_proj"
+        (concept_root / "01_assets").mkdir(parents=True)
+        src_img = concept_root / "01_assets" / "concept_zt_001.png"
+        src_img.write_bytes(b"\x89PNG\r\n\x1a\nHERO_CONCEPT_IMG")
+
+        app = DirectorBridgeApp()
+
+        # 1. Valid import copies PNG into project_root/01_assets/<asset_id>.png
+        resp = app.handle_import_concept_to_asset(
+            {
+                "concept_root": str(concept_root),
+                "concept_rel_path": "01_assets/concept_zt_001.png",
+                "project_root": str(project_root),
+                "asset_id": "char_elf_maiden",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert resp.status == 200
+        data = json.loads(resp.body.decode("utf-8"))
+        assert data["ok"] is True
+        assert data["asset_id"] == "char_elf_maiden"
+        assert data["approved_rel_path"] == "01_assets/char_elf_maiden.png"
+
+        approved_file = project_root / "01_assets" / "char_elf_maiden.png"
+        assert approved_file.is_file()
+        assert approved_file.read_bytes() == b"\x89PNG\r\n\x1a\nHERO_CONCEPT_IMG"
+
+        scan = scan_project_media(project_root)
+        assert scan["assets"]["char_elf_maiden"]["approved"] == "01_assets/char_elf_maiden.png"
+        assert len(scan["assets"]["char_elf_maiden"]["candidates"]) >= 1
+
+        # 2. Traversal attack in concept_rel_path must be rejected
+        bad_resp = app.handle_import_concept_to_asset(
+            {
+                "concept_root": str(concept_root),
+                "concept_rel_path": "../secret.png",
+                "project_root": str(project_root),
+                "asset_id": "char_bad",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert bad_resp.status == 400
+
 
 
 

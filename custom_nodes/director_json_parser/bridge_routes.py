@@ -813,6 +813,53 @@ def list_concept_items(concept_root: str | Path) -> list[dict[str, Any]]:
     return items
 
 
+def import_concept_to_asset(
+    concept_root: str | Path,
+    concept_rel_path: str,
+    project_root: str | Path,
+    asset_id: str,
+) -> tuple[str, str]:
+    """Atomically copy a rendered concept image into a Director project's 01_assets/ as approved."""
+    c_root = _validate_project_root(concept_root)
+    p_root = _validate_project_root(project_root)
+    safe_asset_id = _validate_safe_id(asset_id, "asset_id")
+    src = resolve_safe_rel_path(c_root, concept_rel_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise ValueError(f"Concept image missing or empty: {concept_rel_path!r}")
+    ext = src.suffix.lower()
+    if ext not in _IMAGE_EXTS:
+        raise ValueError(f"Unsupported image extension: {ext!r}")
+
+    ensure_project_dirs(p_root, asset_ids=[safe_asset_id])
+    assets_dir = p_root / "01_assets"
+    cand_dir = assets_dir / "_candidates" / safe_asset_id
+    cand_dir.mkdir(parents=True, exist_ok=True)
+
+    # Next candidate slot so Infinite Canvas candidate switcher always works cleanly
+    existing = [p for p in cand_dir.iterdir() if p.is_file() and p.suffix.lower() in _IMAGE_EXTS]
+    next_idx = len(existing) + 1
+    cand_name = f"{safe_asset_id}_{next_idx:04d}{ext}"
+    cand_dst = cand_dir / cand_name
+
+    approved_name = f"{safe_asset_id}{ext}"
+    approved_dst = assets_dir / approved_name
+
+    def _atomic_copy(src_path: Path, dst_path: Path) -> None:
+        fd, tmp_name = tempfile.mkstemp(prefix=".import_asset_", suffix=".tmp", dir=str(dst_path.parent))
+        os.close(fd)
+        try:
+            shutil.copy2(src_path, tmp_name)
+            os.replace(tmp_name, dst_path)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+
+    _atomic_copy(src, cand_dst)
+    _atomic_copy(src, approved_dst)
+    return f"01_assets/{approved_name}", f"01_assets/_candidates/{safe_asset_id}/{cand_name}"
+
+
 def build_ref2va_clip_prompt_graph(
     project_root: str,
     clip_id: str,
@@ -1482,6 +1529,33 @@ class DirectorBridgeApp:
         except Exception as exc:
             return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
 
+    def handle_import_concept_to_asset(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            asset_id = str(payload.get("asset_id", "")).strip()
+            approved_rel, candidate_rel = import_concept_to_asset(
+                payload.get("concept_root", ""),
+                str(payload.get("concept_rel_path", "")),
+                payload.get("project_root", ""),
+                asset_id,
+            )
+            return _json_response(
+                {
+                    "ok": True,
+                    "asset_id": asset_id,
+                    "approved_rel_path": approved_rel,
+                    "candidate_rel_path": candidate_rel,
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
     def handle_generate_clip(
         self,
         payload: dict[str, Any],
@@ -1950,6 +2024,14 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_list_concepts, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/import_concept_to_asset")
+    async def _bridge_import_concept_to_asset(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_import_concept_to_asset, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 
