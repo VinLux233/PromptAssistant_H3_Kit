@@ -802,6 +802,8 @@ def list_concept_items(concept_root: str | Path) -> list[dict[str, Any]]:
                 "engine": str(meta.get("engine") or "unknown"),
                 "prompt": str(meta.get("prompt") or ""),
                 "prompt_zh": str(meta.get("prompt_zh") or ""),
+                "negative_prompt": str(meta.get("negative_prompt") or ""),
+                "negative_prompt_zh": str(meta.get("negative_prompt_zh") or ""),
                 "width": int(meta.get("width") or 0),
                 "height": int(meta.get("height") or 0),
                 "seed": int(meta.get("seed") or 0),
@@ -1441,6 +1443,15 @@ class DirectorBridgeApp:
 
             prompt = str(payload.get("prompt", "")).strip()
             prompt_zh = str(payload.get("prompt_zh", "") or "").strip()
+            negative_prompt = str(payload.get("negative_prompt", "") or "").strip()
+            negative_prompt_zh = str(payload.get("negative_prompt_zh", "") or "").strip()
+            effective_neg = negative_prompt or negative_prompt_zh
+            if effective_neg:
+                sep = " " if prompt.endswith((".", "!", "?", "。", "！", "？")) else ". "
+                compiled_prompt = f"{prompt}{sep}Strictly avoid: {effective_neg}."
+            else:
+                compiled_prompt = prompt
+
             width = int(payload.get("width", 1536))
             height = int(payload.get("height", 864))
             seed = payload.get("seed")
@@ -1451,7 +1462,7 @@ class DirectorBridgeApp:
                 graph = build_zimage_turbo_prompt_graph(
                     project_root=str(root),
                     concept_id=concept_id,
-                    prompt=prompt,
+                    prompt=compiled_prompt,
                     width=width,
                     height=height,
                     seed=seed_int,
@@ -1461,7 +1472,7 @@ class DirectorBridgeApp:
                 graph = build_ma_asset_prompt_graph(
                     project_root=str(root),
                     asset_id=concept_id,
-                    prompt=prompt,
+                    prompt=compiled_prompt,
                     width=width,
                     height=height,
                     seed=seed_int,
@@ -1476,6 +1487,8 @@ class DirectorBridgeApp:
                 "engine": engine,
                 "prompt": prompt,
                 "prompt_zh": prompt_zh,
+                "negative_prompt": negative_prompt,
+                "negative_prompt_zh": negative_prompt_zh,
                 "width": width,
                 "height": height,
                 "seed": seed_int,

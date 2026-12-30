@@ -773,6 +773,8 @@ class TestDirectorBridgeAppRoutes:
                 "engine": "z_image_turbo",
                 "prompt": "Layered Chinese paper-cut mountain sunrise, dramatic golden light",
                 "prompt_zh": "中式多层剪纸山峦日出，戏剧化暖金晨光",
+                "negative_prompt": "watermark, blurry text",
+                "negative_prompt_zh": "水印，模糊文字",
                 "width": 1536,
                 "height": 864,
                 "seed": 42,
@@ -790,14 +792,17 @@ class TestDirectorBridgeAppRoutes:
         assert by_type1["KSampler"]["inputs"]["steps"] == 8
         assert by_type1["KSampler"]["inputs"]["sampler_name"] == "res_multistep"
         assert by_type1["VAELoader"]["inputs"]["vae_name"] == "ae.safetensors"
+        assert "Strictly avoid: watermark, blurry text" in by_type1["CLIPTextEncode"]["inputs"]["text"]
 
-        # Verify sidecar metadata was saved
+        # Verify sidecar metadata was saved including negative prompts
         meta_file = tmp_path / "01_assets" / "concept_001.meta.json"
         assert meta_file.is_file()
         meta_data = json.loads(meta_file.read_text(encoding="utf-8"))
         assert meta_data["engine"] == "z_image_turbo"
         assert meta_data["seed"] == 42
         assert "中式多层剪纸" in meta_data["prompt_zh"]
+        assert meta_data["negative_prompt"] == "watermark, blurry text"
+        assert meta_data["negative_prompt_zh"] == "水印，模糊文字"
 
         # Simulate rendered PNG on disk and test list_concepts
         png_file = tmp_path / "01_assets" / "concept_001.png"
