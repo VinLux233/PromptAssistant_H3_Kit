@@ -129,14 +129,16 @@ def scan_project_media(project_root: str | Path) -> dict[str, Any]:
     rough_cut_rel: str | None = None
     export_dir = root / "06_export"
     if export_dir.is_dir():
-        preferred = export_dir / "rough_cut_preview.mp4"
-        if preferred.is_file() and preferred.stat().st_size > 0:
-            rough_cut_rel = "06_export/rough_cut_preview.mp4"
-        else:
-            for entry in sorted(export_dir.iterdir(), key=lambda p: p.name):
-                if entry.is_file() and entry.stat().st_size > 0 and entry.suffix.lower() in _VIDEO_EXTS:
-                    rough_cut_rel = f"06_export/{entry.name}"
-                    break
+        video_exports = [
+            entry
+            for entry in export_dir.iterdir()
+            if entry.is_file() and entry.stat().st_size > 0 and entry.suffix.lower() in _VIDEO_EXTS
+        ]
+        if video_exports:
+            # Prefer newest rough_cut_*.mp4 (so a freshly generated rough_cut_2k.mp4 takes precedence over older preview)
+            named_cuts = [e for e in video_exports if e.name.lower().startswith("rough_cut")]
+            chosen = max(named_cuts or video_exports, key=lambda p: (p.stat().st_mtime, p.name))
+            rough_cut_rel = f"06_export/{chosen.name}"
 
     return {
         "project_root": str(root),
@@ -307,7 +309,12 @@ def merge_clips_to_rough_cut(
         up_dir.mkdir(parents=True, exist_ok=True)
         for src_clip in resolved_inputs:
             up_target = up_dir / f"{src_clip.stem}_2k.mp4"
-            if not up_target.is_file() or up_target.stat().st_size <= 0:
+            needs_upscale = (
+                not up_target.is_file()
+                or up_target.stat().st_size <= 0
+                or src_clip.stat().st_mtime > up_target.stat().st_mtime
+            )
+            if needs_upscale:
                 up_tmp = up_target.with_suffix(".part.mp4")
                 cmd_up = [
                     ffmpeg_bin,
@@ -329,7 +336,14 @@ def merge_clips_to_rough_cut(
                     str(up_tmp),
                 ]
                 try:
-                    up_res = subprocess.run(cmd_up, capture_output=True, text=True)
+                    up_res = subprocess.run(
+                        cmd_up,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=600,
+                    )
                     if up_res.returncode != 0 or not up_tmp.is_file() or up_tmp.stat().st_size <= 0:
                         raise RuntimeError(f"2K upscale failed for {src_clip.name}: {(up_res.stderr or '')[:200]}")
                     os.replace(up_tmp, up_target)
@@ -366,7 +380,14 @@ def merge_clips_to_rough_cut(
             "+faststart",
             str(tmp_out),
         ]
-        res = subprocess.run(cmd_copy, capture_output=True, text=True)
+        res = subprocess.run(
+            cmd_copy,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+        )
         if res.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 0:
             cmd_reencode = [
                 ffmpeg_bin,
@@ -389,7 +410,14 @@ def merge_clips_to_rough_cut(
                 "+faststart",
                 str(tmp_out),
             ]
-            res2 = subprocess.run(cmd_reencode, capture_output=True, text=True)
+            res2 = subprocess.run(
+                cmd_reencode,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+            )
             if res2.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 0:
                 raise RuntimeError(f"ffmpeg rough cut failed: {(res2.stderr or res.stderr or '')[:300]}")
 
@@ -593,7 +621,7 @@ def build_ref2va_clip_prompt_graph(
         else f"{stage_dir}/{safe_clip_id}.mp4"
     )
     vhs_prefix = f"{stage_dir}/{safe_clip_id}"
-    use_hq_20step = bool(use_candidate_path and render_stage == "final")
+    use_hq_20step = bool(render_stage == "final")
 
     ref2va_inputs: dict[str, Any] = {
         "clip": ["2", 0],
@@ -1182,24 +1210,48 @@ class DirectorBridgeApp:
         if not target.is_file():
             return _json_response({"ok": False, "error": f"File not found: {rel_path}"}, status=404, origin=origin)
 
+        allowed_media_exts = _IMAGE_EXTS | _AUDIO_EXTS | _VIDEO_EXTS
+        if target.suffix.lower() not in allowed_media_exts:
+            return _json_response(
+                {"ok": False, "error": f"Unsupported media file type: {target.suffix or '<none>'}"},
+                status=403,
+                origin=origin,
+            )
+
         file_size = target.stat().st_size
         mime_type = _guess_mime_type(target)
         headers = build_cors_headers(origin)
         headers["Accept-Ranges"] = "bytes"
         headers["Cache-Control"] = "no-store"
 
-        if range_header and range_header.startswith("bytes="):
+        if range_header and range_header.lower().startswith("bytes="):
             spec = range_header[len("bytes=") :].split(",")[0].strip()
             parts = spec.split("-", 1)
             try:
-                start = int(parts[0]) if parts[0] else 0
-                end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+                if not parts[0] and len(parts) > 1 and parts[1]:
+                    # Suffix range: bytes=-N (last N bytes)
+                    suffix_len = int(parts[1])
+                    if suffix_len <= 0:
+                        raise ValueError("Invalid suffix length")
+                    start = max(0, file_size - suffix_len)
+                    end = file_size - 1
+                else:
+                    start = int(parts[0]) if parts[0] else 0
+                    if len(parts) > 1 and parts[1]:
+                        end = int(parts[1])
+                    else:
+                        # Cap open-ended range chunks to 4 MiB so large 2K videos stream without OOM
+                        end = min(file_size - 1, start + 4 * 1024 * 1024 - 1)
             except ValueError:
-                return _json_response({"ok": False, "error": "Invalid Range header"}, status=416, origin=origin)
+                err_resp = _json_response({"ok": False, "error": "Invalid Range header"}, status=416, origin=origin)
+                err_resp.headers["Content-Range"] = f"bytes */{file_size}"
+                return err_resp
             start = max(0, start)
             end = min(file_size - 1, end)
             if start > end or start >= file_size:
-                return _json_response({"ok": False, "error": "Range not satisfiable"}, status=416, origin=origin)
+                err_resp = _json_response({"ok": False, "error": "Range not satisfiable"}, status=416, origin=origin)
+                err_resp.headers["Content-Range"] = f"bytes */{file_size}"
+                return err_resp
             length = end - start + 1
             with target.open("rb") as fh:
                 fh.seek(start)

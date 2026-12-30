@@ -1077,7 +1077,15 @@ class DirectorRoughCutPreview:
                     "aac",
                     str(out_path),
                 ]
-                proc2 = subprocess.run(cmd_reencode, capture_output=True, text=True, check=False)
+                proc2 = subprocess.run(
+                    cmd_reencode,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=600,
+                    check=False,
+                )
                 if proc2.returncode != 0:
                     raise RuntimeError(f"ffmpeg concat failed: {proc2.stderr.strip()}")
         finally:
@@ -1155,7 +1163,13 @@ class DirectorVideoArchive:
 
         dest.parent.mkdir(parents=True, exist_ok=True)
         if chosen.resolve() != dest.resolve():
-            shutil.copyfile(chosen, dest)
+            tmp_dest = dest.with_suffix(".part.mp4")
+            try:
+                shutil.copyfile(chosen, tmp_dest)
+                tmp_dest.replace(dest)
+            finally:
+                if tmp_dest.exists():
+                    tmp_dest.unlink(missing_ok=True)
 
         summary = f"Archived Video -> {dest}"
         return {

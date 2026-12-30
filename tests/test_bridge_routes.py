@@ -156,7 +156,7 @@ class TestBridgePureHelpers:
             frames=124,
             seed=42,
             ref_rel_paths=["01_assets/hero_char.png"],
-            render_stage="final",
+            render_stage="previz",
         )
 
         by_type = {node["class_type"]: node for node in graph.values()}
@@ -164,7 +164,7 @@ class TestBridgePureHelpers:
         assert by_type["MiniMaxH3PDDAccApply"]["inputs"]["nfe"] == "8"
         assert isinstance(by_type["MiniMaxH3PDDAccApply"]["inputs"]["nfe"], str)
         assert "ref_images.ref_image_1" in by_type["MiniMaxH3ReferenceToVideo"]["inputs"]
-        assert by_type["DirectorVideoArchive"]["inputs"]["output_rel_path"] == "04_final_shots/SH01_C01.mp4"
+        assert by_type["DirectorVideoArchive"]["inputs"]["output_rel_path"] == "03_previz/SH01_C01.mp4"
 
 
 class TestDirectorBridgeAppRoutes:
@@ -628,6 +628,53 @@ class TestDirectorBridgeAppRoutes:
         resp2 = app_cancel.handle_pick_directory({}, origin="https://prompt-assistant-3yc.pages.dev")
         assert resp2.status == 200
         assert json.loads(resp2.body.decode("utf-8"))["cancelled"] is True
+
+    def test_media_enforces_extension_allowlist_and_bounded_range_chunks(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        app = DirectorBridgeApp()
+        secret = tmp_path / "secret.txt"
+        secret.write_text("top-secret", encoding="utf-8")
+        blocked = app.handle_media(str(tmp_path), "secret.txt", origin="https://prompt-assistant-3yc.pages.dev")
+        assert blocked.status == 403
+
+        # Suffix range bytes=-4 returns last 4 bytes
+        video = tmp_path / "03_previz" / "clip.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"0123456789ABCDEF")
+        suffix_resp = app.handle_media(
+            str(tmp_path),
+            "03_previz/clip.mp4",
+            origin="https://prompt-assistant-3yc.pages.dev",
+            range_header="bytes=-4",
+        )
+        assert suffix_resp.status == 206
+        assert suffix_resp.body == b"CDEF"
+        assert suffix_resp.headers["Content-Range"] == "bytes 12-15/16"
+
+    def test_final_render_stage_uses_20step_hq_even_without_candidate_path(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import build_ref2va_clip_prompt_graph
+
+        ref = tmp_path / "01_assets" / "hero.png"
+        ref.parent.mkdir(parents=True, exist_ok=True)
+        ref.write_bytes(b"\x89PNG\r\n\x1a\nHERO")
+
+        g_final = build_ref2va_clip_prompt_graph(
+            project_root=tmp_path,
+            clip_id="SH01_C01",
+            prompt="Cinematic shot",
+            width=576,
+            height=1024,
+            frames=124,
+            seed=42,
+            ref_rel_paths=["01_assets/hero.png"],
+            render_stage="final",
+            use_candidate_path=False,
+        )
+        by_type = {n["class_type"]: n for n in g_final.values()}
+        assert "MiniMaxH3PDDAccApply" not in by_type
+        assert by_type["BasicScheduler"]["inputs"]["steps"] == 20
+
 
 
 
