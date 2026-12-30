@@ -126,6 +126,23 @@ def scan_project_media(project_root: str | Path) -> dict[str, Any]:
                         clip_entry = _ensure_clip(cid)
                         clip_entry[cand_field] = found_takes
 
+    kf_dir = root / "03_previz" / "_keyframes"
+    if kf_dir.is_dir():
+        for entry in sorted(kf_dir.iterdir(), key=lambda p: p.name):
+            if entry.is_file() and entry.stat().st_size > 0 and entry.suffix.lower() in _IMAGE_EXTS:
+                clip_entry = _ensure_clip(entry.stem)
+                clip_entry["keyframe"] = f"03_previz/_keyframes/{entry.name}"
+            elif entry.is_dir():
+                cid = entry.name
+                found_kfs = [
+                    f"03_previz/_keyframes/{cid}/{f.name}"
+                    for f in sorted(entry.iterdir(), key=lambda p: p.name)
+                    if f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in _IMAGE_EXTS
+                ]
+                if found_kfs:
+                    clip_entry = _ensure_clip(cid)
+                    clip_entry["keyframe_candidates"] = found_kfs
+
     rough_cut_rel: str | None = None
     export_dir = root / "06_export"
     if export_dir.is_dir():
@@ -457,6 +474,73 @@ def approve_asset_candidate(
     return approved_rel
 
 
+def approve_clip_keyframe(
+    project_root: str | Path,
+    clip_id: str,
+    candidate_rel_path: str,
+) -> str:
+    root = _validate_project_root(project_root)
+    safe_id = _validate_safe_id(clip_id, "clip_id")
+    src = resolve_safe_rel_path(root, candidate_rel_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise ValueError(f"Keyframe candidate missing or empty: {candidate_rel_path!r}")
+
+    approved_rel = f"03_previz/_keyframes/{safe_id}.png"
+    dst = resolve_safe_rel_path(root, approved_rel)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, tmp_name = tempfile.mkstemp(prefix=f".kf_{safe_id}_", suffix=".tmp", dir=str(dst.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dst)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return approved_rel
+
+
+def _compute_keyframe_resolution(video_width: int, video_height: int) -> tuple[int, int]:
+    """Scale clip video dimensions up to crisp M_A keyframe dimensions (multiples of 16)."""
+    if video_height > video_width:
+        return 1088, 1920
+    if video_width > video_height:
+        return 1920, 1088
+    return 1536, 1536
+
+
+def build_ma_clip_keyframe_prompt_graph(
+    project_root: str,
+    clip_id: str,
+    prompt: str,
+    width: int = 576,
+    height: int = 1024,
+    seed: int = 42,
+    ref_rel_paths: list[str] | None = None,
+    auto_approve: bool = True,
+) -> dict[str, Any]:
+    root = _validate_project_root(project_root)
+    safe_clip_id = _validate_safe_id(clip_id, "clip_id")
+    kf_w, kf_h = _compute_keyframe_resolution(int(width), int(height))
+    graph = build_ma_asset_prompt_graph(
+        project_root=str(root),
+        asset_id=safe_clip_id,
+        prompt=prompt,
+        width=kf_w,
+        height=kf_h,
+        seed=seed,
+        ref_rel_paths=ref_rel_paths,
+        auto_approve=auto_approve,
+    )
+    for node in graph.values():
+        if node.get("class_type") == "DirectorAssetSaver":
+            node["inputs"]["output_rel_path"] = f"03_previz/_keyframes/{safe_clip_id}.png"
+            node["inputs"]["candidate_prefix"] = f"03_previz/_keyframes/{safe_clip_id}"
+            node["inputs"]["auto_approve"] = bool(auto_approve)
+    return graph
+
+
 def build_ma_asset_prompt_graph(
     project_root: str,
     asset_id: str,
@@ -592,8 +676,8 @@ def build_ref2va_clip_prompt_graph(
     safe_clip_id = _validate_safe_id(clip_id, "clip_id")
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt must be a non-empty string")
-    if render_stage not in ("previz", "final"):
-        raise ValueError(f"render_stage must be 'previz' or 'final', got {render_stage!r}")
+    if render_stage not in ("previz", "final", "ultra"):
+        raise ValueError(f"render_stage must be 'previz', 'final', or 'ultra', got {render_stage!r}")
     if width <= 0 or width % 32 != 0 or height <= 0 or height % 32 != 0:
         raise ValueError(f"width/height must be positive multiples of 32, got {width}x{height}")
     if frames <= 0 or (frames - 5) % 17 != 0:
@@ -616,12 +700,15 @@ def build_ref2va_clip_prompt_graph(
     ensure_project_dirs(root)
     stage_dir = "03_previz" if render_stage == "previz" else "04_final_shots"
     output_rel_path = (
-        next_clip_candidate_rel_path(root, safe_clip_id, render_stage)
+        next_clip_candidate_rel_path(root, safe_clip_id, "previz" if render_stage == "previz" else "final")
         if use_candidate_path
         else f"{stage_dir}/{safe_clip_id}.mp4"
     )
     vhs_prefix = f"{stage_dir}/{safe_clip_id}"
-    use_hq_20step = bool(render_stage == "final")
+    is_ultra_25step = render_stage == "ultra"
+    use_hq_20step = render_stage == "final"
+    use_scheduler = is_ultra_25step or use_hq_20step
+    model_source_ref = ["5", 0] if is_ultra_25step else ["6", 0]
 
     ref2va_inputs: dict[str, Any] = {
         "clip": ["2", 0],
@@ -670,28 +757,34 @@ def build_ref2va_clip_prompt_graph(
                 "shift_audio": 3.0,
             },
         },
-        "6": (
-            {
-                "class_type": "MiniMaxH3Accelerator",
-                "inputs": {
-                    "model": ["5", 0],
-                    "preset": "Balanced",
-                },
-            }
-            if use_hq_20step
+        **(
+            {}
+            if is_ultra_25step
             else {
-                "class_type": "MiniMaxH3PDDAccApply",
-                "inputs": {
-                    "model": ["5", 0],
-                    "pdd_file": REF2VA_PDD_FILE,
-                    "nfe": "8",
-                    "lora_strength": 1.0,
-                    "head_strength": 1.0,
-                    "on_off_grid": "error",
-                    "partition": "",
-                    "enabled": True,
-                    "partition_check": "error",
-                },
+                "6": (
+                    {
+                        "class_type": "MiniMaxH3Accelerator",
+                        "inputs": {
+                            "model": ["5", 0],
+                            "preset": "Balanced",
+                        },
+                    }
+                    if use_hq_20step
+                    else {
+                        "class_type": "MiniMaxH3PDDAccApply",
+                        "inputs": {
+                            "model": ["5", 0],
+                            "pdd_file": REF2VA_PDD_FILE,
+                            "nfe": "8",
+                            "lora_strength": 1.0,
+                            "head_strength": 1.0,
+                            "on_off_grid": "error",
+                            "partition": "",
+                            "enabled": True,
+                            "partition_check": "error",
+                        },
+                    }
+                )
             }
         ),
         **(
@@ -699,14 +792,14 @@ def build_ref2va_clip_prompt_graph(
                 "60": {
                     "class_type": "BasicScheduler",
                     "inputs": {
-                        "model": ["6", 0],
+                        "model": model_source_ref,
                         "scheduler": "simple",
-                        "steps": 20,
+                        "steps": 25 if is_ultra_25step else 20,
                         "denoise": 1.0,
                     },
                 }
             }
-            if use_hq_20step
+            if use_scheduler
             else {}
         ),
         "7": {
@@ -716,7 +809,7 @@ def build_ref2va_clip_prompt_graph(
         "8": {
             "class_type": "BasicGuider",
             "inputs": {
-                "model": ["6", 0],
+                "model": model_source_ref,
                 "conditioning": ["7", 0],
             },
         },
@@ -738,7 +831,7 @@ def build_ref2va_clip_prompt_graph(
                 "noise": ["9", 0],
                 "guider": ["8", 0],
                 "sampler": ["10", 0],
-                "sigmas": ["60", 0] if use_hq_20step else ["6", 1],
+                "sigmas": ["60", 0] if use_scheduler else ["6", 1],
                 "latent_image": ["7", 1],
             },
         },
@@ -987,6 +1080,70 @@ class DirectorBridgeApp:
             )
             return _json_response(
                 {"ok": True, "approved_rel_path": approved_rel},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_approve_clip_keyframe(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            approved_rel = approve_clip_keyframe(
+                payload.get("project_root", ""),
+                str(payload.get("clip_id", "")),
+                str(payload.get("candidate_rel_path", "")),
+            )
+            return _json_response(
+                {"ok": True, "approved_rel_path": approved_rel},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_generate_clip_keyframe(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        if self._submit_prompt is None:
+            return _json_response({"ok": False, "error": "ComfyUI submit backend not configured"}, status=503, origin=origin)
+        try:
+            raw_seed = payload.get("seed")
+            seed = int(raw_seed) if raw_seed is not None else random.randint(1, 2_147_483_647)
+            auto_approve = bool(payload.get("auto_approve", True))
+            clip_id = str(payload.get("clip_id", ""))
+            graph = build_ma_clip_keyframe_prompt_graph(
+                project_root=str(payload.get("project_root", "")),
+                clip_id=clip_id,
+                prompt=str(payload.get("prompt", "")),
+                width=int(payload.get("width", 576)),
+                height=int(payload.get("height", 1024)),
+                seed=seed,
+                ref_rel_paths=list(payload.get("ref_rel_paths") or []),
+                auto_approve=auto_approve,
+            )
+            prompt_id = self._submit_prompt(graph)
+            safe_id = _validate_safe_id(clip_id, "clip_id")
+            expected_rel = f"03_previz/_keyframes/{safe_id}.png" if auto_approve else f"03_previz/_keyframes/{safe_id}"
+            self._job_meta[prompt_id] = {
+                "kind": "clip_keyframe",
+                "clip_id": safe_id,
+                "output_rel_path": expected_rel,
+            }
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "seed": seed,
+                    "expected_output_rel_path": expected_rel,
+                },
                 status=200,
                 origin=origin,
             )
@@ -1481,6 +1638,22 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_approve_clip, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/approve_clip_keyframe")
+    async def _bridge_approve_clip_keyframe(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_approve_clip_keyframe, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/generate_clip_keyframe")
+    async def _bridge_gen_clip_keyframe(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_generate_clip_keyframe, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 

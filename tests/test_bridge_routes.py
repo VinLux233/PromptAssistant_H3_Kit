@@ -675,6 +675,89 @@ class TestDirectorBridgeAppRoutes:
         assert "MiniMaxH3PDDAccApply" not in by_type
         assert by_type["BasicScheduler"]["inputs"]["steps"] == 20
 
+    def test_ultra_render_stage_uses_25step_pure_sampling_without_accelerator_or_pdd(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import build_ref2va_clip_prompt_graph
+
+        ref = tmp_path / "01_assets" / "hero.png"
+        ref.parent.mkdir(parents=True, exist_ok=True)
+        ref.write_bytes(b"\x89PNG\r\n\x1a\nHERO")
+
+        g_ultra = build_ref2va_clip_prompt_graph(
+            project_root=tmp_path,
+            clip_id="SH01_C01",
+            prompt="Cinematic shot",
+            width=576,
+            height=1024,
+            frames=124,
+            seed=42,
+            ref_rel_paths=["01_assets/hero.png"],
+            render_stage="ultra",
+            use_candidate_path=True,
+        )
+        by_type = {n["class_type"]: n for n in g_ultra.values()}
+        assert "MiniMaxH3PDDAccApply" not in by_type
+        assert "MiniMaxH3Accelerator" not in by_type
+        assert by_type["BasicScheduler"]["inputs"]["steps"] == 25
+        assert by_type["BasicScheduler"]["inputs"]["model"] == ["5", 0]
+        assert by_type["BasicGuider"]["inputs"]["model"] == ["5", 0]
+        assert by_type["DirectorVideoArchive"]["inputs"]["output_rel_path"].startswith(
+            "04_final_shots/_candidates/SH01_C01/"
+        )
+
+    def test_generate_and_approve_clip_keyframe_and_scan_discovery(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp, scan_project_media
+
+        ref = tmp_path / "01_assets" / "hero.png"
+        ref.parent.mkdir(parents=True, exist_ok=True)
+        ref.write_bytes(b"\x89PNG\r\n\x1a\nHERO")
+
+        submitted: list[dict] = []
+        app = DirectorBridgeApp(submit_prompt=lambda g: (submitted.append(g), f"kf-{len(submitted)}")[1])
+
+        resp = app.handle_generate_clip_keyframe(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C01",
+                "prompt": "Tiny sparrow on a massive vermilion roof tile",
+                "width": 576,
+                "height": 1024,
+                "ref_rel_paths": ["01_assets/hero.png"],
+                "auto_approve": True,
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert resp.status == 200
+        data = json.loads(resp.body.decode("utf-8"))
+        assert data["prompt_id"] == "kf-1"
+        assert data["expected_output_rel_path"] == "03_previz/_keyframes/SH01_C01.png"
+        # M_A keyframe should upscale portrait 576x1024 cleanly to crisp 1088x1920 (mult of 16)
+        by_type = {n["class_type"]: n for n in submitted[0].values()}
+        assert by_type["MiniMaxH3ImageConditioning"]["inputs"]["width"] == 1088
+        assert by_type["MiniMaxH3ImageConditioning"]["inputs"]["height"] == 1920
+
+        # Simulate saved keyframe candidate + approved keyframe and verify scan + approve
+        kf_cand = tmp_path / "03_previz" / "_keyframes" / "SH01_C01" / "SH01_C01_0001.png"
+        kf_cand.parent.mkdir(parents=True, exist_ok=True)
+        kf_cand.write_bytes(b"\x89PNG\r\n\x1a\nKF1")
+
+        approve_resp = app.handle_approve_clip_keyframe(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C01",
+                "candidate_rel_path": "03_previz/_keyframes/SH01_C01/SH01_C01_0001.png",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert approve_resp.status == 200
+        assert (tmp_path / "03_previz" / "_keyframes" / "SH01_C01.png").read_bytes() == b"\x89PNG\r\n\x1a\nKF1"
+
+        scan = scan_project_media(tmp_path)
+        assert scan["clips"]["SH01_C01"]["keyframe"] == "03_previz/_keyframes/SH01_C01.png"
+        assert scan["clips"]["SH01_C01"]["keyframe_candidates"] == [
+            "03_previz/_keyframes/SH01_C01/SH01_C01_0001.png"
+        ]
+
+
 
 
 
