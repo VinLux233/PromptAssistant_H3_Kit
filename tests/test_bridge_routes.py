@@ -757,6 +757,85 @@ class TestDirectorBridgeAppRoutes:
             "03_previz/_keyframes/SH01_C01/SH01_C01_0001.png"
         ]
 
+    def test_generate_and_list_concepts_supports_zimage_turbo_and_minimax_h3_with_sidecar_meta(
+        self, tmp_path: Path
+    ) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        submitted: list[dict] = []
+        app = DirectorBridgeApp(submit_prompt=lambda g: (submitted.append(g), f"cp-{len(submitted)}")[1])
+
+        # 1. Default fast engine: z_image_turbo
+        resp1 = app.handle_generate_concept(
+            {
+                "concept_root": str(tmp_path),
+                "concept_id": "concept_001",
+                "engine": "z_image_turbo",
+                "prompt": "Layered Chinese paper-cut mountain sunrise, dramatic golden light",
+                "prompt_zh": "中式多层剪纸山峦日出，戏剧化暖金晨光",
+                "width": 1536,
+                "height": 864,
+                "seed": 42,
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert resp1.status == 200
+        d1 = json.loads(resp1.body.decode("utf-8"))
+        assert d1["prompt_id"] == "cp-1"
+        assert d1["expected_output_rel_path"] == "01_assets/concept_001.png"
+        by_type1 = {n["class_type"]: n for n in submitted[0].values()}
+        assert by_type1["UNETLoader"]["inputs"]["unet_name"] == "z_image_turbo_bf16.safetensors"
+        assert by_type1["CLIPLoader"]["inputs"]["type"] == "lumina2"
+        assert by_type1["ModelSamplingAuraFlow"]["inputs"]["shift"] == 3.0
+        assert by_type1["KSampler"]["inputs"]["steps"] == 8
+        assert by_type1["KSampler"]["inputs"]["sampler_name"] == "res_multistep"
+        assert by_type1["VAELoader"]["inputs"]["vae_name"] == "ae.safetensors"
+
+        # Verify sidecar metadata was saved
+        meta_file = tmp_path / "01_assets" / "concept_001.meta.json"
+        assert meta_file.is_file()
+        meta_data = json.loads(meta_file.read_text(encoding="utf-8"))
+        assert meta_data["engine"] == "z_image_turbo"
+        assert meta_data["seed"] == 42
+        assert "中式多层剪纸" in meta_data["prompt_zh"]
+
+        # Simulate rendered PNG on disk and test list_concepts
+        png_file = tmp_path / "01_assets" / "concept_001.png"
+        png_file.write_bytes(b"\x89PNG\r\n\x1a\nCONCEPT1")
+
+        # 2. High-detail / multi-ref engine: minimax_h3 referencing concept_001
+        resp2 = app.handle_generate_concept(
+            {
+                "concept_root": str(tmp_path),
+                "concept_id": "concept_002",
+                "engine": "minimax_h3",
+                "prompt": "Refine concept with intricate gold-leaf filigree",
+                "prompt_zh": "精修加入金箔镂空细节",
+                "width": 1920,
+                "height": 1088,
+                "seed": 99,
+                "ref_rel_paths": ["01_assets/concept_001.png"],
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert resp2.status == 200
+        by_type2 = {n["class_type"]: n for n in submitted[1].values()}
+        assert by_type2["UNETLoader"]["inputs"]["unet_name"] == "minimax_h3_image_pruned_int8_convrot.safetensors"
+        assert "images.image_1" in by_type2["MiniMaxH3ImageConditioning"]["inputs"]
+
+        # 3. list_concepts returns saved PNG + sidecar metadata
+        list_resp = app.handle_list_concepts(
+            {"concept_root": str(tmp_path)},
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert list_resp.status == 200
+        listed = json.loads(list_resp.body.decode("utf-8"))
+        assert len(listed["items"]) == 1
+        assert listed["items"][0]["concept_id"] == "concept_001"
+        assert listed["items"][0]["engine"] == "z_image_turbo"
+        assert listed["items"][0]["rel_path"] == "01_assets/concept_001.png"
+
+
 
 
 

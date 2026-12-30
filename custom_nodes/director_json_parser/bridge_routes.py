@@ -35,6 +35,11 @@ REF2VA_VIDEO_VAE_NAME = "minimax_h3_video_vae_fp16.safetensors"
 REF2VA_AUDIO_VAE_NAME = "minimax_h3_audio_vae_fp32.safetensors"
 REF2VA_PDD_FILE = "MiniMax-H3-Ref2VA-Acc-8Step.safetensors"
 
+ZIMAGE_UNET_NAME = "z_image_turbo_bf16.safetensors"
+ZIMAGE_CLIP_NAME = "qwen_3_4b.safetensors"
+ZIMAGE_CLIP_TYPE = "lumina2"
+ZIMAGE_VAE_NAME = "ae.safetensors"
+
 
 def _validate_safe_id(value: str, label: str) -> str:
     if not isinstance(value, str) or not _SAFE_ID_RE.match(value):
@@ -659,6 +664,155 @@ def build_ma_asset_prompt_graph(
     return graph
 
 
+def build_zimage_turbo_prompt_graph(
+    project_root: str,
+    concept_id: str,
+    prompt: str,
+    width: int = 1536,
+    height: int = 864,
+    seed: int = 42,
+    auto_approve: bool = True,
+) -> dict[str, Any]:
+    """Build verified Z-Image-Turbo (~18s) fast concept generation graph (01b)."""
+    root = _validate_project_root(project_root)
+    safe_id = _validate_safe_id(concept_id, "concept_id")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
+    if width <= 0 or width % 16 != 0 or height <= 0 or height % 16 != 0:
+        raise ValueError(f"width/height must be positive multiples of 16, got {width}x{height}")
+
+    ensure_project_dirs(root, asset_ids=[safe_id])
+    output_rel_path = f"01_assets/{safe_id}.png"
+
+    return {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {
+                "unet_name": ZIMAGE_UNET_NAME,
+                "weight_dtype": "default",
+            },
+        },
+        "2": {
+            "class_type": "ModelSamplingAuraFlow",
+            "inputs": {
+                "model": ["1", 0],
+                "shift": 3.0,
+            },
+        },
+        "3": {
+            "class_type": "CLIPLoader",
+            "inputs": {
+                "clip_name": ZIMAGE_CLIP_NAME,
+                "type": ZIMAGE_CLIP_TYPE,
+                "device": "default",
+            },
+        },
+        "4": {
+            "class_type": "VAELoader",
+            "inputs": {
+                "vae_name": ZIMAGE_VAE_NAME,
+            },
+        },
+        "5": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {
+                "clip": ["3", 0],
+                "text": prompt.strip(),
+            },
+        },
+        "6": {
+            "class_type": "ConditioningZeroOut",
+            "inputs": {
+                "conditioning": ["5", 0],
+            },
+        },
+        "7": {
+            "class_type": "EmptySD3LatentImage",
+            "inputs": {
+                "width": int(width),
+                "height": int(height),
+                "batch_size": 1,
+            },
+        },
+        "8": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["2", 0],
+                "seed": int(seed),
+                "steps": 8,
+                "cfg": 1.0,
+                "sampler_name": "res_multistep",
+                "scheduler": "simple",
+                "positive": ["5", 0],
+                "negative": ["6", 0],
+                "latent_image": ["7", 0],
+                "denoise": 1.0,
+            },
+        },
+        "9": {
+            "class_type": "VAEDecode",
+            "inputs": {
+                "samples": ["8", 0],
+                "vae": ["4", 0],
+            },
+        },
+        "10": {
+            "class_type": "DirectorAssetSaver",
+            "inputs": {
+                "images": ["9", 0],
+                "project_root": str(root),
+                "asset_id": safe_id,
+                "output_rel_path": output_rel_path,
+                "also_save_as_approved": bool(auto_approve),
+            },
+        },
+    }
+
+
+def list_concept_items(concept_root: str | Path) -> list[dict[str, Any]]:
+    """Scan `<concept_root>/01_assets/*.png` and pair each with `<stem>.meta.json`."""
+    root = _validate_project_root(concept_root)
+    assets_dir = root / "01_assets"
+    if not assets_dir.is_dir():
+        return []
+
+    entries = [
+        p
+        for p in assets_dir.iterdir()
+        if p.is_file() and p.stat().st_size > 0 and p.suffix.lower() in _IMAGE_EXTS
+    ]
+    entries.sort(key=lambda p: (-p.stat().st_mtime, p.name))
+
+    items: list[dict[str, Any]] = []
+    for entry in entries:
+        meta: dict[str, Any] = {}
+        meta_path = assets_dir / f"{entry.stem}.meta.json"
+        if meta_path.is_file():
+            try:
+                loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    meta = loaded
+            except Exception:
+                meta = {}
+        st = entry.stat()
+        items.append(
+            {
+                "concept_id": entry.stem,
+                "rel_path": f"01_assets/{entry.name}",
+                "engine": str(meta.get("engine") or "unknown"),
+                "prompt": str(meta.get("prompt") or ""),
+                "prompt_zh": str(meta.get("prompt_zh") or ""),
+                "width": int(meta.get("width") or 0),
+                "height": int(meta.get("height") or 0),
+                "seed": int(meta.get("seed") or 0),
+                "ref_rel_paths": list(meta.get("ref_rel_paths") or []),
+                "created_at": meta.get("created_at") or st.st_mtime,
+                "size_bytes": st.st_size,
+            }
+        )
+    return items
+
+
 def build_ref2va_clip_prompt_graph(
     project_root: str,
     clip_id: str,
@@ -1218,6 +1372,116 @@ class DirectorBridgeApp:
         except Exception as exc:
             return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
 
+    def handle_generate_concept(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        if self._submit_prompt is None:
+            return _json_response(
+                {"ok": False, "error": "ComfyUI prompt submission backend is not connected"},
+                status=503,
+                origin=origin,
+            )
+        try:
+            concept_root_raw = str(payload.get("concept_root") or payload.get("project_root") or "")
+            root = _validate_project_root(concept_root_raw)
+            concept_id = _validate_safe_id(str(payload.get("concept_id", "")), "concept_id")
+            engine = str(payload.get("engine") or "z_image_turbo").strip().lower()
+            if engine not in ("z_image_turbo", "minimax_h3"):
+                raise ValueError(f"Unsupported concept engine: {engine!r} (expected 'z_image_turbo' or 'minimax_h3')")
+
+            prompt = str(payload.get("prompt", "")).strip()
+            prompt_zh = str(payload.get("prompt_zh", "") or "").strip()
+            width = int(payload.get("width", 1536))
+            height = int(payload.get("height", 864))
+            seed = payload.get("seed")
+            seed_int = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
+            ref_rel_paths = [str(p) for p in (payload.get("ref_rel_paths") or []) if str(p).strip()]
+
+            if engine == "z_image_turbo":
+                graph = build_zimage_turbo_prompt_graph(
+                    project_root=str(root),
+                    concept_id=concept_id,
+                    prompt=prompt,
+                    width=width,
+                    height=height,
+                    seed=seed_int,
+                    auto_approve=True,
+                )
+            else:
+                graph = build_ma_asset_prompt_graph(
+                    project_root=str(root),
+                    asset_id=concept_id,
+                    prompt=prompt,
+                    width=width,
+                    height=height,
+                    seed=seed_int,
+                    ref_rel_paths=ref_rel_paths,
+                    auto_approve=True,
+                )
+
+            assets_dir = root / "01_assets"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            meta_payload = {
+                "concept_id": concept_id,
+                "engine": engine,
+                "prompt": prompt,
+                "prompt_zh": prompt_zh,
+                "width": width,
+                "height": height,
+                "seed": seed_int,
+                "ref_rel_paths": ref_rel_paths if engine == "minimax_h3" else [],
+            }
+            meta_path = assets_dir / f"{concept_id}.meta.json"
+            fd, tmp_name = tempfile.mkstemp(prefix=".concept_meta_", suffix=".tmp", dir=str(assets_dir))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(meta_payload, fh, ensure_ascii=False, indent=2)
+                os.replace(tmp_name, meta_path)
+            except Exception:
+                if os.path.exists(tmp_name):
+                    os.unlink(tmp_name)
+                raise
+
+            prompt_id = self._submit_prompt(graph)
+            expected_rel = f"01_assets/{concept_id}.png"
+            self._job_meta[prompt_id] = {
+                "kind": "concept",
+                "concept_id": concept_id,
+                "engine": engine,
+                "project_root": str(root),
+                "output_rel_path": expected_rel,
+            }
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "concept_id": concept_id,
+                    "engine": engine,
+                    "seed": seed_int,
+                    "expected_output_rel_path": expected_rel,
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_list_concepts(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            concept_root_raw = str(payload.get("concept_root") or payload.get("project_root") or "")
+            items = list_concept_items(concept_root_raw)
+            return _json_response({"ok": True, "items": items}, status=200, origin=origin)
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
     def handle_generate_clip(
         self,
         payload: dict[str, Any],
@@ -1670,6 +1934,22 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_generate_asset, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/generate_concept")
+    async def _bridge_gen_concept(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_generate_concept, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/list_concepts")
+    async def _bridge_list_concepts(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_list_concepts, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 
