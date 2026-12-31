@@ -18,6 +18,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .manifest_core import ensure_project_dirs, resolve_safe_rel_path
+from .post_package import (
+    TimelineClipEntry,
+    build_fcpxml_content,
+    build_srt_content,
+    compute_recommended_frames,
+    default_kokoro_tts_runner,
+    default_narrated_rough_cut_stitcher,
+    probe_media_duration_sec,
+    read_wav_duration_sec,
+)
 
 BRIDGE_VERSION = "1.0.0"
 
@@ -167,6 +177,13 @@ def scan_project_media(project_root: str | Path) -> dict[str, Any]:
                     clip_entry = _ensure_clip(cid)
                     clip_entry["keyframe_candidates"] = found_kfs
 
+    audio_dir = root / "04_audio"
+    if audio_dir.is_dir():
+        for entry in sorted(audio_dir.iterdir(), key=lambda p: p.name):
+            if entry.is_file() and entry.stat().st_size > 0 and entry.suffix.lower() in _AUDIO_EXTS:
+                clip_entry = _ensure_clip(entry.stem)
+                clip_entry["audio"] = f"04_audio/{entry.name}"
+
     rough_cut_rel: str | None = None
     export_dir = root / "06_export"
     if export_dir.is_dir():
@@ -181,11 +198,25 @@ def scan_project_media(project_root: str | Path) -> dict[str, Any]:
             chosen = max(named_cuts or video_exports, key=lambda p: (p.stat().st_mtime, p.name))
             rough_cut_rel = f"06_export/{chosen.name}"
 
+    post_package: dict[str, str | None] | None = None
+    post_dir = root / "05_post_package"
+    if post_dir.is_dir():
+        mp4_p = post_dir / "rough_cut_narrated.mp4"
+        srt_p = post_dir / "subtitles.srt"
+        xml_p = post_dir / "timeline.fcpxml"
+        if mp4_p.is_file() or srt_p.is_file() or xml_p.is_file():
+            post_package = {
+                "mp4": "05_post_package/rough_cut_narrated.mp4" if mp4_p.is_file() else None,
+                "srt": "05_post_package/subtitles.srt" if srt_p.is_file() else None,
+                "fcpxml": "05_post_package/timeline.fcpxml" if xml_p.is_file() else None,
+            }
+
     return {
         "project_root": str(root),
         "assets": assets,
         "clips": clips,
         "rough_cut": rough_cut_rel,
+        "post_package": post_package,
     }
 
 
@@ -1922,11 +1953,17 @@ class DirectorBridgeApp:
         get_prompt_status: Callable[[str], dict[str, Any]] | None = None,
         get_queue_summary: Callable[[], dict[str, int]] | None = None,
         pick_directory: Callable[[str, str], str] | None = None,
+        tts_runner: Callable[[str, Path, int, float], None] | None = None,
+        duration_prober: Callable[[Path], float] | None = None,
+        narrated_stitcher: Callable[[list[TimelineClipEntry], Path], None] | None = None,
     ) -> None:
         self._submit_prompt = submit_prompt
         self._get_prompt_status = get_prompt_status
         self._get_queue_summary = get_queue_summary
         self._pick_directory = pick_directory or pick_directory_native
+        self._tts_runner = tts_runner or default_kokoro_tts_runner
+        self._duration_prober = duration_prober or probe_media_duration_sec
+        self._narrated_stitcher = narrated_stitcher or default_narrated_rough_cut_stitcher
         self._job_meta: dict[str, dict[str, Any]] = {}
 
     def handle_options(self, *, origin: str | None = None) -> BridgeResponse:
@@ -2194,6 +2231,140 @@ class DirectorBridgeApp:
             )
             return _json_response(
                 {"ok": True, "keyframe_rel_path": res["keyframe_rel_path"]},
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_generate_narration(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            root = _validate_project_root(payload.get("project_root", ""))
+            safe_id = _validate_safe_id(str(payload.get("clip_id", "")), "clip_id")
+            text = str(payload.get("text", "")).strip()
+            if not text:
+                raise ValueError("Narration text must be non-empty")
+            speaker_id = int(payload.get("speaker_id", 58))
+            speed = max(0.5, min(1.8, float(payload.get("speed", 1.0))))
+            fps = max(1, int(payload.get("fps", 24)))
+
+            audio_rel = f"04_audio/{safe_id}.wav"
+            dst_wav = resolve_safe_rel_path(root, audio_rel)
+            dst_wav.parent.mkdir(parents=True, exist_ok=True)
+            self._tts_runner(text, dst_wav, speaker_id, speed)
+            if not dst_wav.is_file() or dst_wav.stat().st_size <= 44:
+                raise RuntimeError(f"Generated narration WAV missing or empty: {audio_rel}")
+
+            duration_sec = read_wav_duration_sec(dst_wav)
+            recommended_frames = compute_recommended_frames(duration_sec, fps=fps)
+            return _json_response(
+                {
+                    "ok": True,
+                    "clip_id": safe_id,
+                    "audio_rel_path": audio_rel,
+                    "duration_sec": duration_sec,
+                    "recommended_frames": recommended_frames,
+                    "speaker_id": speaker_id,
+                    "speed": speed,
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_export_post_package(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            root = _validate_project_root(payload.get("project_root", ""))
+            project_title = str(payload.get("project_title") or root.name).strip() or "Director_Timeline"
+            fps = max(1, int(payload.get("fps", 24)))
+            width = max(64, int(payload.get("width", 576)))
+            height = max(64, int(payload.get("height", 1024)))
+            raw_clips = payload.get("clips")
+            if not isinstance(raw_clips, list) or len(raw_clips) == 0:
+                raise ValueError("clips must be a non-empty list")
+
+            entries: list[TimelineClipEntry] = []
+            for item in raw_clips:
+                if not isinstance(item, dict):
+                    continue
+                cid = _validate_safe_id(str(item.get("clip_id", "")), "clip_id")
+                v_rel = str(item.get("video_rel_path", "")).strip()
+                if not v_rel:
+                    raise ValueError(f"Missing video_rel_path for clip {cid}")
+                v_path = resolve_safe_rel_path(root, v_rel)
+                if not v_path.is_file() or v_path.stat().st_size <= 0:
+                    raise ValueError(f"Video file missing or empty: {v_rel!r}")
+
+                a_path: Path | None = None
+                a_dur = 0.0
+                a_rel = str(item.get("audio_rel_path") or "").strip()
+                if a_rel:
+                    cand_audio = resolve_safe_rel_path(root, a_rel)
+                    if cand_audio.is_file() and cand_audio.stat().st_size > 44:
+                        a_path = cand_audio
+                        try:
+                            a_dur = read_wav_duration_sec(cand_audio)
+                        except Exception:
+                            a_dur = 0.0
+
+                v_dur = float(self._duration_prober(v_path))
+                if v_dur <= 0:
+                    v_dur = 4.0
+                narration_zh = str(item.get("narration_zh") or "").strip()
+                entries.append(
+                    TimelineClipEntry(
+                        clip_id=cid,
+                        video_path=v_path,
+                        audio_path=a_path,
+                        duration_sec=v_dur,
+                        audio_duration_sec=a_dur,
+                        narration_zh=narration_zh,
+                    )
+                )
+
+            if not entries:
+                raise ValueError("No valid clips provided for post package export")
+
+            post_dir = root / "05_post_package"
+            post_dir.mkdir(parents=True, exist_ok=True)
+            srt_path = post_dir / "subtitles.srt"
+            xml_path = post_dir / "timeline.fcpxml"
+            mp4_path = post_dir / "rough_cut_narrated.mp4"
+
+            srt_text = build_srt_content(entries)
+            _atomic_write_text(srt_path, srt_text)
+
+            fcpxml_text = build_fcpxml_content(
+                project_title,
+                entries,
+                fps=fps,
+                width=width,
+                height=height,
+            )
+            _atomic_write_text(xml_path, fcpxml_text)
+
+            self._narrated_stitcher(entries, mp4_path)
+            total_dur = round(sum(e.duration_sec for e in entries), 3)
+            return _json_response(
+                {
+                    "ok": True,
+                    "mp4_rel_path": "05_post_package/rough_cut_narrated.mp4",
+                    "srt_rel_path": "05_post_package/subtitles.srt",
+                    "fcpxml_rel_path": "05_post_package/timeline.fcpxml",
+                    "total_duration_sec": total_dur,
+                    "clip_count": len(entries),
+                },
                 status=200,
                 origin=origin,
             )
@@ -3000,6 +3171,22 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_extract_last_frame, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/generate_narration")
+    async def _bridge_generate_narration(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_generate_narration, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/export_post_package")
+    async def _bridge_export_post_package(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_export_post_package, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 
