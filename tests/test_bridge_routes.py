@@ -889,6 +889,65 @@ class TestDirectorBridgeAppRoutes:
         )
         assert bad_resp.status == 400
 
+    def test_flux2_dev_concept_graph_and_wan22_i2v_clip_graph(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        submitted: list[dict] = []
+        app = DirectorBridgeApp(submit_prompt=lambda g: (submitted.append(g), f"fx-{len(submitted)}")[1])
+
+        (tmp_path / "01_assets").mkdir(parents=True)
+        (tmp_path / "01_assets" / "ref1.png").write_bytes(b"\x89PNG\r\n\x1a\nREF1")
+
+        # 1. FLUX.2 [dev] concept with reference image
+        r1 = app.handle_generate_concept(
+            {
+                "concept_root": str(tmp_path),
+                "concept_id": "concept_fx2_01",
+                "engine": "flux2_dev",
+                "prompt": "A wide cinematic shot of a vermilion paper-cut pavilion #C83E2B at dawn",
+                "prompt_zh": "黎明时分的朱红剪纸亭台广角电影镜头",
+                "width": 1536,
+                "height": 864,
+                "seed": 77,
+                "ref_rel_paths": ["01_assets/ref1.png"],
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r1.status == 200
+        g1 = {n["class_type"]: n for n in submitted[0].values()}
+        assert g1["UNETLoader"]["inputs"]["unet_name"] == "flux2_dev_fp8mixed.safetensors"
+        assert g1["CLIPLoader"]["inputs"]["clip_name"] == "mistral_3_small_flux2_fp8.safetensors"
+        assert g1["CLIPLoader"]["inputs"]["type"] == "flux2"
+        assert g1["VAELoader"]["inputs"]["vae_name"] == "flux2-vae.safetensors"
+        assert g1["EmptyFlux2LatentImage"]["inputs"]["width"] == 1536
+        assert g1["Flux2Scheduler"]["inputs"]["steps"] == 28
+        assert g1["FluxGuidance"]["inputs"]["guidance"] == 3.5
+        assert "ReferenceLatent" in g1
+
+        # 2. Wan 2.2 I2V 14B MoE clip via generate_clip(video_engine="wan22_i2v")
+        r2 = app.handle_generate_clip(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH010_C01",
+                "prompt": "Slow cinematic dolly-in through mist toward the vermilion pavilion.",
+                "width": 832,
+                "height": 480,
+                "frames": 81,
+                "seed": 88,
+                "ref_rel_paths": ["01_assets/ref1.png"],
+                "render_stage": "final",
+                "video_engine": "wan22_i2v",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r2.status == 200
+        g2_types = [n["class_type"] for n in submitted[1].values()]
+        assert "WanImageToVideo" in g2_types
+        assert g2_types.count("KSamplerAdvanced") == 2
+        unet_names = [n["inputs"]["unet_name"] for n in submitted[1].values() if n["class_type"] == "UNETLoader"]
+        assert "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors" in unet_names
+        assert "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors" in unet_names
+
 
 
 

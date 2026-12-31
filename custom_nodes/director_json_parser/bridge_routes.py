@@ -40,6 +40,16 @@ ZIMAGE_CLIP_NAME = "qwen_3_4b.safetensors"
 ZIMAGE_CLIP_TYPE = "lumina2"
 ZIMAGE_VAE_NAME = "ae.safetensors"
 
+FLUX2_UNET_NAME = "flux2_dev_fp8mixed.safetensors"
+FLUX2_CLIP_NAME = "mistral_3_small_flux2_fp8.safetensors"
+FLUX2_CLIP_TYPE = "flux2"
+FLUX2_VAE_NAME = "flux2-vae.safetensors"
+
+WAN22_HIGH_UNET_NAME = "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"
+WAN22_LOW_UNET_NAME = "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"
+WAN22_CLIP_NAME = "umt5_xxl_int8_convrot.safetensors"
+WAN22_VAE_NAME = "wan_2.1_vae.safetensors"
+
 
 def _validate_safe_id(value: str, label: str) -> str:
     if not isinstance(value, str) or not _SAFE_ID_RE.match(value):
@@ -769,6 +779,358 @@ def build_zimage_turbo_prompt_graph(
     }
 
 
+def build_flux2_dev_prompt_graph(
+    project_root: str,
+    concept_id: str,
+    prompt: str,
+    width: int = 1536,
+    height: int = 864,
+    seed: int = 42,
+    steps: int = 28,
+    guidance: float = 3.5,
+    ref_rel_paths: list[str] | None = None,
+    auto_approve: bool = True,
+) -> dict[str, Any]:
+    """Build official FLUX.2 [dev] (FP8 + Mistral 3 Small) graph with optional multi-ref conditioning."""
+    root = _validate_project_root(project_root)
+    safe_id = _validate_safe_id(concept_id, "concept_id")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
+    if width <= 0 or width % 16 != 0 or height <= 0 or height % 16 != 0:
+        raise ValueError(f"width/height must be positive multiples of 16, got {width}x{height}")
+
+    resolved_refs: list[str] = []
+    for rel in (ref_rel_paths or [])[:6]:
+        ref_path = resolve_safe_rel_path(root, rel)
+        if not ref_path.is_file() or ref_path.stat().st_size <= 0:
+            raise ValueError(f"Reference image missing or empty on disk: {rel!r}")
+        resolved_refs.append(str(ref_path))
+
+    ensure_project_dirs(root, asset_ids=[safe_id])
+    output_rel_path = f"01_assets/{safe_id}.png"
+
+    graph: dict[str, Any] = {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {
+                "unet_name": FLUX2_UNET_NAME,
+                "weight_dtype": "default",
+            },
+        },
+        "2": {
+            "class_type": "CLIPLoader",
+            "inputs": {
+                "clip_name": FLUX2_CLIP_NAME,
+                "type": FLUX2_CLIP_TYPE,
+                "device": "default",
+            },
+        },
+        "3": {
+            "class_type": "VAELoader",
+            "inputs": {
+                "vae_name": FLUX2_VAE_NAME,
+            },
+        },
+        "4": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {
+                "clip": ["2", 0],
+                "text": prompt.strip(),
+            },
+        },
+        "5": {
+            "class_type": "FluxGuidance",
+            "inputs": {
+                "conditioning": ["4", 0],
+                "guidance": float(guidance),
+            },
+        },
+    }
+
+    last_cond_id = "5"
+    if resolved_refs:
+        refs_json = json.dumps(resolved_refs, ensure_ascii=False)
+        for idx, _ in enumerate(resolved_refs):
+            load_id = str(100 + idx * 3)
+            enc_id = str(101 + idx * 3)
+            ref_id = str(102 + idx * 3)
+            graph[load_id] = {
+                "class_type": "DirectorLoadRefImage",
+                "inputs": {
+                    "ref_asset_paths_json": refs_json,
+                    "ref_index": idx,
+                    "fallback_empty": False,
+                },
+            }
+            graph[enc_id] = {
+                "class_type": "VAEEncode",
+                "inputs": {
+                    "pixels": [load_id, 0],
+                    "vae": ["3", 0],
+                },
+            }
+            graph[ref_id] = {
+                "class_type": "ReferenceLatent",
+                "inputs": {
+                    "conditioning": [last_cond_id, 0],
+                    "latent": [enc_id, 0],
+                },
+            }
+            last_cond_id = ref_id
+
+    graph["6"] = {
+        "class_type": "BasicGuider",
+        "inputs": {
+            "model": ["1", 0],
+            "conditioning": [last_cond_id, 0],
+        },
+    }
+    graph["7"] = {
+        "class_type": "RandomNoise",
+        "inputs": {
+            "noise_seed": int(seed),
+        },
+    }
+    graph["8"] = {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+            "sampler_name": "euler",
+        },
+    }
+    graph["9"] = {
+        "class_type": "Flux2Scheduler",
+        "inputs": {
+            "steps": int(steps),
+            "width": int(width),
+            "height": int(height),
+        },
+    }
+    graph["10"] = {
+        "class_type": "EmptyFlux2LatentImage",
+        "inputs": {
+            "width": int(width),
+            "height": int(height),
+            "batch_size": 1,
+        },
+    }
+    graph["11"] = {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+            "noise": ["7", 0],
+            "guider": ["6", 0],
+            "sampler": ["8", 0],
+            "sigmas": ["9", 0],
+            "latent_image": ["10", 0],
+        },
+    }
+    graph["12"] = {
+        "class_type": "VAEDecode",
+        "inputs": {
+            "samples": ["11", 0],
+            "vae": ["3", 0],
+        },
+    }
+    graph["13"] = {
+        "class_type": "DirectorAssetSaver",
+        "inputs": {
+            "images": ["12", 0],
+            "project_root": str(root),
+            "asset_id": safe_id,
+            "output_rel_path": output_rel_path,
+            "also_save_as_approved": bool(auto_approve),
+        },
+    }
+    return graph
+
+
+def build_wan22_i2v_clip_prompt_graph(
+    project_root: str,
+    clip_id: str,
+    prompt: str,
+    width: int = 832,
+    height: int = 480,
+    frames: int = 81,
+    seed: int = 42,
+    ref_rel_paths: list[str] | None = None,
+    render_stage: str = "final",
+    use_candidate_path: bool = False,
+) -> dict[str, Any]:
+    """Build Wan 2.2 I2V 14B dual-expert (high-noise + low-noise) MoE video graph."""
+    root = _validate_project_root(project_root)
+    safe_clip_id = _validate_safe_id(clip_id, "clip_id")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
+    if not ref_rel_paths:
+        raise ValueError("Wan 2.2 I2V requires a start/keyframe reference image")
+
+    start_path = resolve_safe_rel_path(root, ref_rel_paths[0])
+    if not start_path.is_file() or start_path.stat().st_size <= 0:
+        raise ValueError(f"Start image missing or empty on disk: {ref_rel_paths[0]!r}")
+
+    wan_w = max(256, int(round(width / 16.0)) * 16)
+    wan_h = max(256, int(round(height / 16.0)) * 16)
+    wan_len = max(17, ((max(17, int(frames)) - 1) // 4) * 4 + 1)
+    if wan_len > 121:
+        wan_len = 81
+
+    ensure_project_dirs(root)
+    stage_dir = "03_previz" if render_stage == "previz" else "04_final_shots"
+    output_rel_path = (
+        next_clip_candidate_rel_path(root, safe_clip_id, "previz" if render_stage == "previz" else "final")
+        if use_candidate_path
+        else f"{stage_dir}/{safe_clip_id}.mp4"
+    )
+    vhs_prefix = f"{stage_dir}/{safe_clip_id}"
+    refs_json = json.dumps([str(start_path)], ensure_ascii=False)
+
+    return {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {
+                "unet_name": WAN22_HIGH_UNET_NAME,
+                "weight_dtype": "default",
+            },
+        },
+        "2": {
+            "class_type": "UNETLoader",
+            "inputs": {
+                "unet_name": WAN22_LOW_UNET_NAME,
+                "weight_dtype": "default",
+            },
+        },
+        "3": {
+            "class_type": "ModelSamplingSD3",
+            "inputs": {
+                "model": ["1", 0],
+                "shift": 5.0,
+            },
+        },
+        "4": {
+            "class_type": "ModelSamplingSD3",
+            "inputs": {
+                "model": ["2", 0],
+                "shift": 5.0,
+            },
+        },
+        "5": {
+            "class_type": "CLIPLoader",
+            "inputs": {
+                "clip_name": WAN22_CLIP_NAME,
+                "type": "wan",
+                "device": "default",
+            },
+        },
+        "6": {
+            "class_type": "VAELoader",
+            "inputs": {
+                "vae_name": WAN22_VAE_NAME,
+            },
+        },
+        "7": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {
+                "clip": ["5", 0],
+                "text": prompt.strip(),
+            },
+        },
+        "8": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {
+                "clip": ["5", 0],
+                "text": "blurry, distorted, low quality, watermark, text, static frozen frame, ugly artifacts",
+            },
+        },
+        "9": {
+            "class_type": "DirectorLoadRefImage",
+            "inputs": {
+                "ref_asset_paths_json": refs_json,
+                "ref_index": 0,
+                "fallback_empty": False,
+            },
+        },
+        "10": {
+            "class_type": "WanImageToVideo",
+            "inputs": {
+                "positive": ["7", 0],
+                "negative": ["8", 0],
+                "vae": ["6", 0],
+                "width": wan_w,
+                "height": wan_h,
+                "length": wan_len,
+                "batch_size": 1,
+                "start_image": ["9", 0],
+            },
+        },
+        "11": {
+            "class_type": "KSamplerAdvanced",
+            "inputs": {
+                "model": ["3", 0],
+                "add_noise": "enable",
+                "noise_seed": int(seed),
+                "steps": 20,
+                "cfg": 3.5,
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "positive": ["10", 0],
+                "negative": ["10", 1],
+                "latent_image": ["10", 2],
+                "start_at_step": 0,
+                "end_at_step": 10,
+                "return_with_leftover_noise": "enable",
+            },
+        },
+        "12": {
+            "class_type": "KSamplerAdvanced",
+            "inputs": {
+                "model": ["4", 0],
+                "add_noise": "disable",
+                "noise_seed": int(seed),
+                "steps": 20,
+                "cfg": 3.5,
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "positive": ["10", 0],
+                "negative": ["10", 1],
+                "latent_image": ["11", 0],
+                "start_at_step": 10,
+                "end_at_step": 20,
+                "return_with_leftover_noise": "disable",
+            },
+        },
+        "13": {
+            "class_type": "VAEDecode",
+            "inputs": {
+                "samples": ["12", 0],
+                "vae": ["6", 0],
+            },
+        },
+        "14": {
+            "class_type": "VHS_VideoCombine",
+            "inputs": {
+                "images": ["13", 0],
+                "frame_rate": 16,
+                "loop_count": 0,
+                "filename_prefix": vhs_prefix,
+                "format": "video/h264-mp4",
+                "pix_fmt": "yuv420p",
+                "crf": 18,
+                "save_metadata": True,
+                "trim_to_audio": False,
+                "pingpong": False,
+                "save_output": True,
+            },
+        },
+        "15": {
+            "class_type": "DirectorVideoArchive",
+            "inputs": {
+                "filenames": ["14", 0],
+                "project_root": str(root),
+                "output_rel_path": output_rel_path,
+            },
+        },
+    }
+
+
 def list_concept_items(concept_root: str | Path) -> list[dict[str, Any]]:
     """Scan `<concept_root>/01_assets/*.png` and pair each with `<stem>.meta.json`."""
     root = _validate_project_root(concept_root)
@@ -1438,8 +1800,10 @@ class DirectorBridgeApp:
             root = _validate_project_root(concept_root_raw)
             concept_id = _validate_safe_id(str(payload.get("concept_id", "")), "concept_id")
             engine = str(payload.get("engine") or "z_image_turbo").strip().lower()
-            if engine not in ("z_image_turbo", "minimax_h3"):
-                raise ValueError(f"Unsupported concept engine: {engine!r} (expected 'z_image_turbo' or 'minimax_h3')")
+            if engine not in ("flux2_dev", "z_image_turbo", "minimax_h3"):
+                raise ValueError(
+                    f"Unsupported concept engine: {engine!r} (expected 'flux2_dev', 'z_image_turbo', or 'minimax_h3')"
+                )
 
             prompt = str(payload.get("prompt", "")).strip()
             prompt_zh = str(payload.get("prompt_zh", "") or "").strip()
@@ -1458,7 +1822,18 @@ class DirectorBridgeApp:
             seed_int = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
             ref_rel_paths = [str(p) for p in (payload.get("ref_rel_paths") or []) if str(p).strip()]
 
-            if engine == "z_image_turbo":
+            if engine == "flux2_dev":
+                graph = build_flux2_dev_prompt_graph(
+                    project_root=str(root),
+                    concept_id=concept_id,
+                    prompt=compiled_prompt,
+                    width=width,
+                    height=height,
+                    seed=seed_int,
+                    ref_rel_paths=ref_rel_paths,
+                    auto_approve=True,
+                )
+            elif engine == "z_image_turbo":
                 graph = build_zimage_turbo_prompt_graph(
                     project_root=str(root),
                     concept_id=concept_id,
@@ -1492,7 +1867,7 @@ class DirectorBridgeApp:
                 "width": width,
                 "height": height,
                 "seed": seed_int,
-                "ref_rel_paths": ref_rel_paths if engine == "minimax_h3" else [],
+                "ref_rel_paths": ref_rel_paths if engine in ("flux2_dev", "minimax_h3") else [],
             }
             meta_path = assets_dir / f"{concept_id}.meta.json"
             fd, tmp_name = tempfile.mkstemp(prefix=".concept_meta_", suffix=".tmp", dir=str(assets_dir))
@@ -1586,21 +1961,36 @@ class DirectorBridgeApp:
             seed_int = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
             clip_id = str(payload.get("clip_id", ""))
             render_stage = str(payload.get("render_stage", "previz"))
+            video_engine = str(payload.get("video_engine", "minimax_h3")).strip().lower()
             use_candidate_path = bool(payload.get("use_candidate_path", False))
             auto_approve = bool(payload.get("auto_approve", False))
-            graph = build_ref2va_clip_prompt_graph(
-                project_root=str(payload.get("project_root", "")),
-                clip_id=clip_id,
-                prompt=str(payload.get("prompt", "")),
-                width=int(payload.get("width", 1152)),
-                height=int(payload.get("height", 640)),
-                frames=int(payload.get("frames", 124)),
-                seed=seed_int,
-                ref_rel_paths=payload.get("ref_rel_paths") or [],
-                voice_rel_path=payload.get("voice_rel_path") or None,
-                render_stage=render_stage,
-                use_candidate_path=use_candidate_path,
-            )
+            if video_engine == "wan22_i2v":
+                graph = build_wan22_i2v_clip_prompt_graph(
+                    project_root=str(root) if "root" in locals() else str(payload.get("project_root", "")),
+                    clip_id=clip_id,
+                    prompt=str(payload.get("prompt", "")),
+                    width=int(payload.get("width", 832)),
+                    height=int(payload.get("height", 480)),
+                    frames=int(payload.get("frames", 81)),
+                    seed=seed_int,
+                    ref_rel_paths=payload.get("ref_rel_paths") or [],
+                    render_stage=render_stage,
+                    use_candidate_path=use_candidate_path,
+                )
+            else:
+                graph = build_ref2va_clip_prompt_graph(
+                    project_root=str(payload.get("project_root", "")),
+                    clip_id=clip_id,
+                    prompt=str(payload.get("prompt", "")),
+                    width=int(payload.get("width", 1152)),
+                    height=int(payload.get("height", 640)),
+                    frames=int(payload.get("frames", 124)),
+                    seed=seed_int,
+                    ref_rel_paths=payload.get("ref_rel_paths") or [],
+                    voice_rel_path=payload.get("voice_rel_path") or None,
+                    render_stage=render_stage,
+                    use_candidate_path=use_candidate_path,
+                )
             prompt_id = self._submit_prompt(graph)
             expected_rel = graph["15"]["inputs"]["output_rel_path"]
             self._job_meta[prompt_id] = {
