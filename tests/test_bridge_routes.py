@@ -1013,6 +1013,141 @@ class TestDirectorBridgeAppRoutes:
         assert g_rmbg["BiRefNetRMBG"]["inputs"]["model"] == "BiRefNet-general"
         assert (tmp_path / "01_assets" / "src_01_rmbg.meta.json").is_file()
 
+    def test_generate_clip_keyframe_supports_flux2_dev_engine(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        ref1 = tmp_path / "01_assets" / "hero.png"
+        ref2 = tmp_path / "01_assets" / "scene.png"
+        ref1.parent.mkdir(parents=True, exist_ok=True)
+        ref1.write_bytes(b"\x89PNG\r\n\x1a\nHERO")
+        ref2.write_bytes(b"\x89PNG\r\n\x1a\nSCENE")
+
+        submitted: list[dict] = []
+        app = DirectorBridgeApp(submit_prompt=lambda g: (submitted.append(g), f"fxkf-{len(submitted)}")[1])
+
+        resp = app.handle_generate_clip_keyframe(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C02",
+                "engine": "flux2_dev",
+                "prompt": "Paper-cut sparrow perched on vermilion eaves at golden hour",
+                "width": 570,
+                "height": 1000,
+                "seed": 88,
+                "ref_rel_paths": ["01_assets/hero.png", "01_assets/scene.png"],
+                "auto_approve": True,
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert resp.status == 200
+        data = json.loads(resp.body.decode("utf-8"))
+        assert data["engine"] == "flux2_dev"
+        assert data["expected_output_rel_path"] == "03_previz/_keyframes/SH01_C02.png"
+
+        graph = submitted[0]
+        by_type = {n["class_type"]: n for n in graph.values()}
+        assert by_type["UNETLoader"]["inputs"]["unet_name"] == "flux2_dev_fp8mixed.safetensors"
+        assert by_type["CLIPLoader"]["inputs"]["clip_name"] == "mistral_3_small_flux2_fp8.safetensors"
+        assert by_type["CLIPLoader"]["inputs"]["type"] == "flux2"
+        assert by_type["VAELoader"]["inputs"]["vae_name"] == "flux2-vae.safetensors"
+        assert by_type["EmptyFlux2LatentImage"]["inputs"]["width"] % 16 == 0
+        assert by_type["EmptyFlux2LatentImage"]["inputs"]["height"] % 16 == 0
+        assert [n["class_type"] for n in graph.values()].count("ReferenceLatent") == 2
+        assert by_type["DirectorAssetSaver"]["inputs"]["output_rel_path"] == "03_previz/_keyframes/SH01_C02.png"
+
+    def test_edit_clip_keyframe_backs_up_history_and_submits_qwen_edit(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        submitted: list[dict] = []
+        app = DirectorBridgeApp(submit_prompt=lambda g: (submitted.append(g), f"edkf-{len(submitted)}")[1])
+
+        # Missing keyframe -> 400
+        r_missing = app.handle_edit_clip_keyframe(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C02",
+                "prompt": "Add gold leaf feather. Keep everything else unchanged.",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r_missing.status == 400
+
+        # Existing keyframe -> backed up to _history and submits 4-step Qwen-Edit
+        kf = tmp_path / "03_previz" / "_keyframes" / "SH01_C02.png"
+        kf.parent.mkdir(parents=True, exist_ok=True)
+        kf.write_bytes(b"\x89PNG\r\n\x1a\nORIGINAL_KF")
+
+        r_ok = app.handle_edit_clip_keyframe(
+            {
+                "project_root": str(tmp_path),
+                "clip_id": "SH01_C02",
+                "prompt": "Replace the dull feather with a glowing gold-foil feather. Keep everything else unchanged.",
+                "seed": 33,
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r_ok.status == 200
+        data = json.loads(r_ok.body.decode("utf-8"))
+        assert data["expected_output_rel_path"] == "03_previz/_keyframes/SH01_C02.png"
+
+        history_files = list((tmp_path / "03_previz" / "_keyframes" / "_history").glob("SH01_C02_*.png"))
+        assert len(history_files) == 1
+        assert history_files[0].read_bytes() == b"\x89PNG\r\n\x1a\nORIGINAL_KF"
+
+        by_type = {n["class_type"]: n for n in submitted[0].values()}
+        assert by_type["UNETLoader"]["inputs"]["unet_name"] == "qwen_image_edit_2511_int8_convrot.safetensors"
+        assert by_type["KSampler"]["inputs"]["steps"] == 4
+        assert by_type["DirectorAssetSaver"]["inputs"]["output_rel_path"] == "03_previz/_keyframes/SH01_C02.png"
+
+    def test_extract_last_frame_validates_paths_and_writes_keyframe(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import (
+            DirectorBridgeApp,
+            extract_video_last_frame_to_keyframe,
+        )
+
+        app = DirectorBridgeApp()
+
+        # Path traversal -> 400
+        r_bad = app.handle_extract_last_frame(
+            {
+                "project_root": str(tmp_path),
+                "source_video_rel_path": "../outside.mp4",
+                "target_clip_id": "SH01_C03",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r_bad.status == 400
+
+        # Missing source MP4 -> 400
+        r_missing = app.handle_extract_last_frame(
+            {
+                "project_root": str(tmp_path),
+                "source_video_rel_path": "03_previz/SH01_C02.mp4",
+                "target_clip_id": "SH01_C03",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r_missing.status == 400
+
+        # Valid MP4 with mocked ffmpeg runner -> writes keyframe PNG cleanly
+        src_mp4 = tmp_path / "03_previz" / "SH01_C02.mp4"
+        src_mp4.parent.mkdir(parents=True, exist_ok=True)
+        src_mp4.write_bytes(b"FAKE_MP4_DATA")
+
+        def fake_ffmpeg(src: Path, dst: Path) -> None:
+            assert src == src_mp4
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(b"\x89PNG\r\n\x1a\nLAST_FRAME")
+
+        res = extract_video_last_frame_to_keyframe(
+            project_root=tmp_path,
+            source_video_rel_path="03_previz/SH01_C02.mp4",
+            target_clip_id="SH01_C03",
+            ffmpeg_runner=fake_ffmpeg,
+        )
+        assert res["keyframe_rel_path"] == "03_previz/_keyframes/SH01_C03.png"
+        assert (tmp_path / "03_previz" / "_keyframes" / "SH01_C03.png").read_bytes() == b"\x89PNG\r\n\x1a\nLAST_FRAME"
+
 
 
 

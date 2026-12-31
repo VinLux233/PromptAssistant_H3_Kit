@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -562,6 +563,142 @@ def build_ma_clip_keyframe_prompt_graph(
             node["inputs"]["candidate_prefix"] = f"03_previz/_keyframes/{safe_clip_id}"
             node["inputs"]["auto_approve"] = bool(auto_approve)
     return graph
+
+
+def build_flux2_clip_keyframe_prompt_graph(
+    project_root: str,
+    clip_id: str,
+    prompt: str,
+    width: int = 576,
+    height: int = 1024,
+    seed: int = 42,
+    ref_rel_paths: list[str] | None = None,
+    auto_approve: bool = True,
+) -> dict[str, Any]:
+    """Build FLUX.2 [dev] multi-ref keyframe graph saving into 03_previz/_keyframes/<clip_id>.png."""
+    root = _validate_project_root(project_root)
+    safe_clip_id = _validate_safe_id(clip_id, "clip_id")
+    kf_w, kf_h = _compute_keyframe_resolution(int(width), int(height))
+    graph = build_flux2_dev_prompt_graph(
+        project_root=str(root),
+        concept_id=safe_clip_id,
+        prompt=prompt,
+        width=kf_w,
+        height=kf_h,
+        seed=seed,
+        ref_rel_paths=ref_rel_paths,
+        auto_approve=auto_approve,
+    )
+    for node in graph.values():
+        if node.get("class_type") == "DirectorAssetSaver":
+            node["inputs"]["output_rel_path"] = f"03_previz/_keyframes/{safe_clip_id}.png"
+            node["inputs"]["also_save_as_approved"] = False
+    return graph
+
+
+def build_qwen_edit_clip_keyframe_graph(
+    project_root: str,
+    clip_id: str,
+    prompt: str,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Build 4-step Qwen-Image-Edit graph refining 03_previz/_keyframes/<clip_id>.png in-place."""
+    root = _validate_project_root(project_root)
+    safe_clip_id = _validate_safe_id(clip_id, "clip_id")
+    src_rel = f"03_previz/_keyframes/{safe_clip_id}.png"
+    graph = build_qwen_edit_concept_graph(
+        concept_root=str(root),
+        source_rel_path=src_rel,
+        output_id=safe_clip_id,
+        prompt=prompt,
+        seed=seed,
+    )
+    for node in graph.values():
+        if node.get("class_type") == "DirectorAssetSaver":
+            node["inputs"]["output_rel_path"] = src_rel
+            node["inputs"]["also_save_as_approved"] = False
+    return graph
+
+
+def _resolve_ffmpeg_executable() -> str:
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg  # type: ignore
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return "ffmpeg"
+
+
+def _default_ffmpeg_extract_last_frame(src_mp4: Path, dst_png: Path) -> None:
+    ffmpeg = _resolve_ffmpeg_executable()
+    dst_png.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-sseof",
+        "-0.15",
+        "-i",
+        str(src_mp4),
+        "-update",
+        "1",
+        "-frames:v",
+        "1",
+        "-y",
+        str(dst_png),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not dst_png.is_file() or dst_png.stat().st_size <= 0:
+        fallback_cmd = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(src_mp4),
+            "-update",
+            "1",
+            "-frames:v",
+            "1",
+            "-y",
+            str(dst_png),
+        ]
+        proc2 = subprocess.run(fallback_cmd, capture_output=True, text=True, check=False)
+        if proc2.returncode != 0 or not dst_png.is_file() or dst_png.stat().st_size <= 0:
+            err_msg = (proc2.stderr or proc.stderr or "ffmpeg failed").strip()
+            raise RuntimeError(f"Failed to extract last frame via ffmpeg: {err_msg}")
+
+
+def extract_video_last_frame_to_keyframe(
+    project_root: str | Path,
+    source_video_rel_path: str,
+    target_clip_id: str,
+    *,
+    ffmpeg_runner: Callable[[Path, Path], None] | None = None,
+) -> dict[str, Any]:
+    """Extract the last frame of a rendered MP4 clip directly into target_clip_id's keyframe slot."""
+    root = _validate_project_root(project_root)
+    safe_target = _validate_safe_id(target_clip_id, "target_clip_id")
+    src = resolve_safe_rel_path(root, source_video_rel_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise ValueError(f"Source video missing or empty on disk: {source_video_rel_path!r}")
+
+    keyframe_rel = f"03_previz/_keyframes/{safe_target}.png"
+    dst = resolve_safe_rel_path(root, keyframe_rel)
+    if dst.is_file() and dst.stat().st_size > 0:
+        hist_dir = root / "03_previz" / "_keyframes" / "_history"
+        hist_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(dst, hist_dir / f"{safe_target}_{int(time.time() * 1000)}.png")
+
+    runner = ffmpeg_runner or _default_ffmpeg_extract_last_frame
+    runner(src, dst)
+    if not dst.is_file() or dst.stat().st_size <= 0:
+        raise RuntimeError(f"Extracted keyframe file missing or empty: {keyframe_rel}")
+
+    return {"keyframe_rel_path": keyframe_rel}
 
 
 def build_ma_asset_prompt_graph(
@@ -1951,7 +2088,15 @@ class DirectorBridgeApp:
             seed = int(raw_seed) if raw_seed is not None else random.randint(1, 2_147_483_647)
             auto_approve = bool(payload.get("auto_approve", True))
             clip_id = str(payload.get("clip_id", ""))
-            graph = build_ma_clip_keyframe_prompt_graph(
+            engine = str(payload.get("engine") or "minimax_h3").strip().lower()
+            if engine not in {"flux2_dev", "minimax_h3"}:
+                raise ValueError(f"Unsupported keyframe engine: {engine!r}")
+            builder = (
+                build_flux2_clip_keyframe_prompt_graph
+                if engine == "flux2_dev"
+                else build_ma_clip_keyframe_prompt_graph
+            )
+            graph = builder(
                 project_root=str(payload.get("project_root", "")),
                 clip_id=clip_id,
                 prompt=str(payload.get("prompt", "")),
@@ -1967,15 +2112,88 @@ class DirectorBridgeApp:
             self._job_meta[prompt_id] = {
                 "kind": "clip_keyframe",
                 "clip_id": safe_id,
+                "engine": engine,
                 "output_rel_path": expected_rel,
             }
             return _json_response(
                 {
                     "ok": True,
                     "prompt_id": prompt_id,
+                    "engine": engine,
                     "seed": seed,
                     "expected_output_rel_path": expected_rel,
                 },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_edit_clip_keyframe(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        if self._submit_prompt is None:
+            return _json_response({"ok": False, "error": "ComfyUI submit backend not configured"}, status=503, origin=origin)
+        try:
+            project_root = str(payload.get("project_root", ""))
+            clip_id = str(payload.get("clip_id", ""))
+            prompt = str(payload.get("prompt", "")).strip()
+            raw_seed = payload.get("seed")
+            seed = int(raw_seed) if raw_seed is not None else random.randint(1, 2_147_483_647)
+
+            root = _validate_project_root(project_root)
+            safe_id = _validate_safe_id(clip_id, "clip_id")
+            kf_rel = f"03_previz/_keyframes/{safe_id}.png"
+            kf_path = resolve_safe_rel_path(root, kf_rel)
+            if not kf_path.is_file() or kf_path.stat().st_size <= 0:
+                raise ValueError(f"Keyframe not found for clip {safe_id!r}; generate a keyframe first.")
+
+            hist_dir = root / "03_previz" / "_keyframes" / "_history"
+            hist_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(kf_path, hist_dir / f"{safe_id}_{int(time.time() * 1000)}.png")
+
+            graph = build_qwen_edit_clip_keyframe_graph(
+                project_root=str(root),
+                clip_id=safe_id,
+                prompt=prompt,
+                seed=seed,
+            )
+            prompt_id = self._submit_prompt(graph)
+            self._job_meta[prompt_id] = {
+                "kind": "edit_clip_keyframe",
+                "clip_id": safe_id,
+                "output_rel_path": kf_rel,
+            }
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "seed": seed,
+                    "expected_output_rel_path": kf_rel,
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
+    def handle_extract_last_frame(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        try:
+            res = extract_video_last_frame_to_keyframe(
+                project_root=str(payload.get("project_root", "")),
+                source_video_rel_path=str(payload.get("source_video_rel_path", "")),
+                target_clip_id=str(payload.get("target_clip_id", "")),
+            )
+            return _json_response(
+                {"ok": True, "keyframe_rel_path": res["keyframe_rel_path"]},
                 status=200,
                 origin=origin,
             )
@@ -2766,6 +2984,22 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_generate_clip_keyframe, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/edit_clip_keyframe")
+    async def _bridge_edit_clip_keyframe(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_edit_clip_keyframe, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/extract_last_frame")
+    async def _bridge_extract_last_frame(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_extract_last_frame, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 
