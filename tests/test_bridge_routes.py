@@ -948,6 +948,71 @@ class TestDirectorBridgeAppRoutes:
         assert "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors" in unet_names
         assert "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors" in unet_names
 
+    def test_concept_tool_supports_qwen_edit_rgba_split_and_birefnet_rmbg(self, tmp_path: Path) -> None:
+        from director_json_parser.bridge_routes import DirectorBridgeApp
+
+        submitted: list[dict] = []
+        app = DirectorBridgeApp(submit_prompt=lambda g: (submitted.append(g), f"tool-{len(submitted)}")[1])
+
+        (tmp_path / "01_assets").mkdir(parents=True)
+        (tmp_path / "01_assets" / "src_01.png").write_bytes(b"\x89PNG\r\n\x1a\nSRC1")
+
+        # 1. Qwen-Edit (4-step Lightning)
+        r_edit = app.handle_concept_tool(
+            {
+                "concept_root": str(tmp_path),
+                "source_rel_path": "01_assets/src_01.png",
+                "output_id": "src_01_edit",
+                "tool": "qwen_edit",
+                "prompt": "Replace the sword with a golden folding fan. Keep everything else unchanged.",
+                "prompt_zh": "把武器换成金箔折扇，其余画面保持不变",
+                "seed": 11,
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r_edit.status == 200
+        g_edit = {n["class_type"]: n for n in submitted[0].values()}
+        assert g_edit["UNETLoader"]["inputs"]["unet_name"] == "qwen_image_edit_2511_int8_convrot.safetensors"
+        assert g_edit["LoraLoaderModelOnly"]["inputs"]["lora_name"] == "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        assert g_edit["KSampler"]["inputs"]["steps"] == 4
+        assert "TextEncodeQwenImageEditPlus" in g_edit
+        assert (tmp_path / "01_assets" / "src_01_edit.meta.json").is_file()
+
+        # 2. RGBA Layer Split (4 layers)
+        r_layers = app.handle_concept_tool(
+            {
+                "concept_root": str(tmp_path),
+                "source_rel_path": "01_assets/src_01.png",
+                "output_id": "src_01_layer",
+                "tool": "split_layers",
+                "layers": 4,
+                "seed": 22,
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r_layers.status == 200
+        g_layers_types = [n["class_type"] for n in submitted[1].values()]
+        assert "EmptyQwenImageLayeredLatentImage" in g_layers_types
+        assert g_layers_types.count("DirectorAssetSaver") == 4
+        assert (tmp_path / "01_assets" / "src_01_layer_L1.meta.json").is_file()
+        assert (tmp_path / "01_assets" / "src_01_layer_L4.meta.json").is_file()
+
+        # 3. BiRefNet RMBG (transparent cutout)
+        r_rmbg = app.handle_concept_tool(
+            {
+                "concept_root": str(tmp_path),
+                "source_rel_path": "01_assets/src_01.png",
+                "output_id": "src_01_rmbg",
+                "tool": "remove_bg",
+            },
+            origin="https://prompt-assistant-3yc.pages.dev",
+        )
+        assert r_rmbg.status == 200
+        g_rmbg = {n["class_type"]: n for n in submitted[2].values()}
+        assert g_rmbg["BiRefNetRMBG"]["inputs"]["background"] == "Alpha"
+        assert g_rmbg["BiRefNetRMBG"]["inputs"]["model"] == "BiRefNet-general"
+        assert (tmp_path / "01_assets" / "src_01_rmbg.meta.json").is_file()
+
 
 
 

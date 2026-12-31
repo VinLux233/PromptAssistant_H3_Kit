@@ -50,6 +50,14 @@ WAN22_LOW_UNET_NAME = "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"
 WAN22_CLIP_NAME = "umt5_xxl_int8_convrot.safetensors"
 WAN22_VAE_NAME = "wan_2.1_vae.safetensors"
 
+QWEN_EDIT_UNET_NAME = "qwen_image_edit_2511_int8_convrot.safetensors"
+QWEN_EDIT_LORA_NAME = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+QWEN_EDIT_CLIP_NAME = "qwen_2.5_vl_7b_fp8_scaled.safetensors"
+QWEN_EDIT_VAE_NAME = "qwen_image_vae.safetensors"
+
+QWEN_LAYERED_UNET_NAME = "qwen_image_layered_fp8mixed.safetensors"
+QWEN_LAYERED_VAE_NAME = "qwen_image_layered_vae.safetensors"
+
 
 def _validate_safe_id(value: str, label: str) -> str:
     if not isinstance(value, str) or not _SAFE_ID_RE.match(value):
@@ -1131,6 +1139,265 @@ def build_wan22_i2v_clip_prompt_graph(
     }
 
 
+def build_qwen_edit_concept_graph(
+    concept_root: str,
+    source_rel_path: str,
+    output_id: str,
+    prompt: str,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Build 4-step Lightning Qwen-Image-Edit-2511 graph for precise local image edits."""
+    root = _validate_project_root(concept_root)
+    safe_id = _validate_safe_id(output_id, "output_id")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("Edit prompt must be a non-empty string")
+    src = resolve_safe_rel_path(root, source_rel_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise ValueError(f"Source concept image missing or empty: {source_rel_path!r}")
+
+    ensure_project_dirs(root, asset_ids=[safe_id])
+    refs_json = json.dumps([str(src)], ensure_ascii=False)
+    output_rel_path = f"01_assets/{safe_id}.png"
+
+    return {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {"unet_name": QWEN_EDIT_UNET_NAME, "weight_dtype": "default"},
+        },
+        "2": {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {
+                "model": ["1", 0],
+                "lora_name": QWEN_EDIT_LORA_NAME,
+                "strength_model": 1.0,
+            },
+        },
+        "3": {
+            "class_type": "ModelSamplingAuraFlow",
+            "inputs": {"model": ["2", 0], "shift": 3.1},
+        },
+        "4": {
+            "class_type": "CFGNorm",
+            "inputs": {"model": ["3", 0], "strength": 1.0},
+        },
+        "5": {
+            "class_type": "CLIPLoader",
+            "inputs": {"clip_name": QWEN_EDIT_CLIP_NAME, "type": "qwen_image", "device": "default"},
+        },
+        "6": {
+            "class_type": "VAELoader",
+            "inputs": {"vae_name": QWEN_EDIT_VAE_NAME},
+        },
+        "7": {
+            "class_type": "DirectorLoadRefImage",
+            "inputs": {"ref_asset_paths_json": refs_json, "ref_index": 0, "fallback_empty": False},
+        },
+        "8": {
+            "class_type": "FluxKontextImageScale",
+            "inputs": {"image": ["7", 0]},
+        },
+        "9": {
+            "class_type": "VAEEncode",
+            "inputs": {"pixels": ["8", 0], "vae": ["6", 0]},
+        },
+        "10": {
+            "class_type": "TextEncodeQwenImageEditPlus",
+            "inputs": {"clip": ["5", 0], "prompt": prompt.strip(), "vae": ["6", 0], "image1": ["8", 0]},
+        },
+        "11": {
+            "class_type": "TextEncodeQwenImageEditPlus",
+            "inputs": {"clip": ["5", 0], "prompt": "", "vae": ["6", 0], "image1": ["8", 0]},
+        },
+        "12": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["4", 0],
+                "seed": int(seed),
+                "steps": 4,
+                "cfg": 1.0,
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "positive": ["10", 0],
+                "negative": ["11", 0],
+                "latent_image": ["9", 0],
+                "denoise": 1.0,
+            },
+        },
+        "13": {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["12", 0], "vae": ["6", 0]},
+        },
+        "14": {
+            "class_type": "DirectorAssetSaver",
+            "inputs": {
+                "images": ["13", 0],
+                "project_root": str(root),
+                "asset_id": safe_id,
+                "output_rel_path": output_rel_path,
+                "also_save_as_approved": True,
+            },
+        },
+    }
+
+
+def build_qwen_layered_split_graph(
+    concept_root: str,
+    source_rel_path: str,
+    output_id: str,
+    layers: int = 4,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Build Qwen-Image-Layered graph splitting a concept image into N transparent RGBA layers."""
+    root = _validate_project_root(concept_root)
+    safe_id = _validate_safe_id(output_id, "output_id")
+    layer_count = max(2, min(6, int(layers)))
+    src = resolve_safe_rel_path(root, source_rel_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise ValueError(f"Source concept image missing or empty: {source_rel_path!r}")
+
+    layer_ids = [f"{safe_id}_L{i + 1}" for i in range(layer_count)]
+    ensure_project_dirs(root, asset_ids=layer_ids)
+    refs_json = json.dumps([str(src)], ensure_ascii=False)
+
+    graph: dict[str, Any] = {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {"unet_name": QWEN_LAYERED_UNET_NAME, "weight_dtype": "default"},
+        },
+        "2": {
+            "class_type": "ModelSamplingAuraFlow",
+            "inputs": {"model": ["1", 0], "shift": 1.0},
+        },
+        "3": {
+            "class_type": "CLIPLoader",
+            "inputs": {"clip_name": QWEN_EDIT_CLIP_NAME, "type": "qwen_image", "device": "default"},
+        },
+        "4": {
+            "class_type": "VAELoader",
+            "inputs": {"vae_name": QWEN_LAYERED_VAE_NAME},
+        },
+        "5": {
+            "class_type": "DirectorLoadRefImage",
+            "inputs": {"ref_asset_paths_json": refs_json, "ref_index": 0, "fallback_empty": False},
+        },
+        "6": {
+            "class_type": "ImageScaleToMaxDimension",
+            "inputs": {"image": ["5", 0], "upscale_method": "lanczos", "largest_size": 640},
+        },
+        "7": {
+            "class_type": "VAEEncode",
+            "inputs": {"pixels": ["6", 0], "vae": ["4", 0]},
+        },
+        "8": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"clip": ["3", 0], "text": ""},
+        },
+        "9": {
+            "class_type": "ReferenceLatent",
+            "inputs": {"conditioning": ["8", 0], "latent": ["7", 0]},
+        },
+        "10": {
+            "class_type": "EmptyQwenImageLayeredLatentImage",
+            "inputs": {"width": 640, "height": 640, "layers": layer_count, "batch_size": 1},
+        },
+        "11": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["2", 0],
+                "seed": int(seed),
+                "steps": 20,
+                "cfg": 2.5,
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "positive": ["9", 0],
+                "negative": ["9", 0],
+                "latent_image": ["10", 0],
+                "denoise": 1.0,
+            },
+        },
+        "12": {
+            "class_type": "LatentCut",
+            "inputs": {"samples": ["11", 0], "dim": "t", "index": 1, "amount": 16384},
+        },
+        "13": {
+            "class_type": "LatentCutToBatch",
+            "inputs": {"samples": ["12", 0], "dim": "t", "batch_size": 1},
+        },
+        "14": {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["13", 0], "vae": ["4", 0]},
+        },
+    }
+
+    for idx, lid in enumerate(layer_ids):
+        slice_id = str(200 + idx * 2)
+        save_id = str(201 + idx * 2)
+        graph[slice_id] = {
+            "class_type": "ImageFromBatch",
+            "inputs": {"image": ["14", 0], "batch_index": idx, "length": 1},
+        }
+        graph[save_id] = {
+            "class_type": "DirectorAssetSaver",
+            "inputs": {
+                "images": [slice_id, 0],
+                "project_root": str(root),
+                "asset_id": lid,
+                "output_rel_path": f"01_assets/{lid}.png",
+                "also_save_as_approved": True,
+            },
+        }
+    return graph
+
+
+def build_birefnet_rmbg_graph(
+    concept_root: str,
+    source_rel_path: str,
+    output_id: str,
+) -> dict[str, Any]:
+    """Build 3-node BiRefNetRMBG transparent PNG cutout graph."""
+    root = _validate_project_root(concept_root)
+    safe_id = _validate_safe_id(output_id, "output_id")
+    src = resolve_safe_rel_path(root, source_rel_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise ValueError(f"Source concept image missing or empty: {source_rel_path!r}")
+
+    ensure_project_dirs(root, asset_ids=[safe_id])
+    refs_json = json.dumps([str(src)], ensure_ascii=False)
+    output_rel_path = f"01_assets/{safe_id}.png"
+
+    return {
+        "1": {
+            "class_type": "DirectorLoadRefImage",
+            "inputs": {"ref_asset_paths_json": refs_json, "ref_index": 0, "fallback_empty": False},
+        },
+        "2": {
+            "class_type": "BiRefNetRMBG",
+            "inputs": {
+                "image": ["1", 0],
+                "model": "BiRefNet-general",
+                "sensitivity": 1.0,
+                "mask_blur": 0,
+                "mask_offset": 0,
+                "invert_output": False,
+                "refine_foreground": True,
+                "unload_model": True,
+                "background": "Alpha",
+                "background_color": "#222222",
+            },
+        },
+        "3": {
+            "class_type": "DirectorAssetSaver",
+            "inputs": {
+                "images": ["2", 0],
+                "project_root": str(root),
+                "asset_id": safe_id,
+                "output_rel_path": output_rel_path,
+                "also_save_as_approved": True,
+            },
+        },
+    }
+
+
 def list_concept_items(concept_root: str | Path) -> list[dict[str, Any]]:
     """Scan `<concept_root>/01_assets/*.png` and pair each with `<stem>.meta.json`."""
     root = _validate_project_root(concept_root)
@@ -1944,6 +2211,110 @@ class DirectorBridgeApp:
         except Exception as exc:
             return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
 
+    def handle_concept_tool(
+        self,
+        payload: dict[str, Any],
+        *,
+        origin: str | None = None,
+    ) -> BridgeResponse:
+        if self._submit_prompt is None:
+            return _json_response(
+                {"ok": False, "error": "ComfyUI prompt submission backend is not connected"},
+                status=503,
+                origin=origin,
+            )
+        try:
+            concept_root_raw = str(payload.get("concept_root") or payload.get("project_root") or "")
+            root = _validate_project_root(concept_root_raw)
+            source_rel_path = str(payload.get("source_rel_path") or "").strip()
+            output_id = _validate_safe_id(str(payload.get("output_id", "")), "output_id")
+            tool = str(payload.get("tool") or "").strip().lower()
+            seed = payload.get("seed")
+            seed_int = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
+            prompt = str(payload.get("prompt") or "").strip()
+            prompt_zh = str(payload.get("prompt_zh") or "").strip()
+            assets_dir = root / "01_assets"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+
+            def _write_meta(cid: str, engine_tag: str, p_en: str, p_zh: str) -> None:
+                meta_path = assets_dir / f"{cid}.meta.json"
+                fd, tmp_name = tempfile.mkstemp(prefix=".tool_meta_", suffix=".tmp", dir=str(assets_dir))
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                        json.dump(
+                            {
+                                "concept_id": cid,
+                                "engine": engine_tag,
+                                "prompt": p_en,
+                                "prompt_zh": p_zh,
+                                "seed": seed_int,
+                                "ref_rel_paths": [source_rel_path],
+                            },
+                            fh,
+                            ensure_ascii=False,
+                            indent=2,
+                        )
+                    os.replace(tmp_name, meta_path)
+                except Exception:
+                    if os.path.exists(tmp_name):
+                        os.unlink(tmp_name)
+                    raise
+
+            output_ids: list[str] = []
+            if tool == "qwen_edit":
+                graph = build_qwen_edit_concept_graph(
+                    concept_root=str(root),
+                    source_rel_path=source_rel_path,
+                    output_id=output_id,
+                    prompt=prompt or prompt_zh,
+                    seed=seed_int,
+                )
+                _write_meta(output_id, "qwen_edit", prompt, prompt_zh or f"定向修图：{prompt}")
+                output_ids = [output_id]
+            elif tool == "split_layers":
+                layers = max(2, min(6, int(payload.get("layers", 4))))
+                graph = build_qwen_layered_split_graph(
+                    concept_root=str(root),
+                    source_rel_path=source_rel_path,
+                    output_id=output_id,
+                    layers=layers,
+                    seed=seed_int,
+                )
+                for idx in range(layers):
+                    lid = f"{output_id}_L{idx + 1}"
+                    _write_meta(lid, "rgba_layer", f"RGBA layer {idx + 1}/{layers}", f"透明拆层 L{idx + 1}/{layers}（来自 {Path(source_rel_path).stem}）")
+                    output_ids.append(lid)
+            elif tool == "remove_bg":
+                graph = build_birefnet_rmbg_graph(
+                    concept_root=str(root),
+                    source_rel_path=source_rel_path,
+                    output_id=output_id,
+                )
+                _write_meta(output_id, "rmbg", "Transparent RGBA cutout (BiRefNet)", f"透明抠图去背（来自 {Path(source_rel_path).stem}）")
+                output_ids = [output_id]
+            else:
+                raise ValueError(f"Unsupported concept tool: {tool!r} (expected 'qwen_edit', 'split_layers', or 'remove_bg')")
+
+            prompt_id = self._submit_prompt(graph)
+            self._job_meta[prompt_id] = {
+                "kind": f"concept_tool:{tool}",
+                "project_root": str(root),
+                "output_rel_path": f"01_assets/{output_ids[0]}.png",
+            }
+            return _json_response(
+                {
+                    "ok": True,
+                    "prompt_id": prompt_id,
+                    "tool": tool,
+                    "output_ids": output_ids,
+                    "expected_output_rel_paths": [f"01_assets/{cid}.png" for cid in output_ids],
+                },
+                status=200,
+                origin=origin,
+            )
+        except Exception as exc:
+            return _json_response({"ok": False, "error": str(exc)}, status=400, origin=origin)
+
     def handle_generate_clip(
         self,
         payload: dict[str, Any],
@@ -2435,6 +2806,14 @@ def register_bridge_routes(prompt_server: Any = None) -> bool:
         payload = await request.json()
         resp = await asyncio.to_thread(
             bridge.handle_import_concept_to_asset, payload, origin=request.headers.get("Origin")
+        )
+        return _to_web(resp)
+
+    @routes.post("/director_bridge/concept_tool")
+    async def _bridge_concept_tool(request: Any) -> Any:
+        payload = await request.json()
+        resp = await asyncio.to_thread(
+            bridge.handle_concept_tool, payload, origin=request.headers.get("Origin")
         )
         return _to_web(resp)
 
